@@ -452,7 +452,7 @@ export async function runDue(db: Db, limit = 50): Promise<RunSummary> {
   const due: Row[] = await must(
     db
       .from('enrollments')
-      .select('*, campaigns!inner(id, name, status, owner_name, daily_limit_email, daily_limit_whatsapp, auto_enroll), leads!inner(current_score)')
+      .select('*, campaigns!inner(id, name, status, owner_name, daily_limit_email, daily_limit_whatsapp, auto_enroll), leads!inner(current_score, origin)')
       .eq('status', 'ativa')
       .eq('campaigns.status', 'ativa')
       .lte('next_run_at', now.toISOString())
@@ -460,8 +460,10 @@ export async function runDue(db: Db, limit = 50): Promise<RunSummary> {
       .limit(limit),
   );
 
-  // Melhores leads primeiro: com limite diário, são eles que usam a cota do dia.
-  due.sort((a, b) => (b.leads?.current_score ?? 0) - (a.leads?.current_score ?? 0));
+  // Leads quentes primeiro (pediram contato: anúncio da Meta ou site), depois os melhores leads frios.
+  // Com limite diário por número, são eles que usam a cota do dia antes da prospecção fria.
+  const warm = (e: Row) => (e.leads?.origin === META_ORIGIN || e.leads?.origin === SITE_ORIGIN ? 1 : 0);
+  due.sort((a, b) => warm(b) - warm(a) || (b.leads?.current_score ?? 0) - (a.leads?.current_score ?? 0));
   const touched = new Map<string, boolean>(); // campanha → entrada automática
   for (const e of due) {
     // Trava otimista: só uma execução pega cada inscrição.
