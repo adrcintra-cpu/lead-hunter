@@ -76,7 +76,7 @@ export function LoginPage() {
 
   return (
     <AuthLayout>
-      <form onSubmit={submit} noValidate className="flex flex-col">
+      <form data-oxyhub-login="/" onSubmit={submit} noValidate className="flex flex-col">
         {mode === 'reset' && (
           <p className="mb-5 text-[14px] leading-relaxed text-ink-soft">Informe seu e-mail. Enviamos um link para você criar uma senha nova.</p>
         )}
