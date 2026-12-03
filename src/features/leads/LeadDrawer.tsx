@@ -16,6 +16,7 @@ import { SendConnectedButton } from './SendConnectedButton';
 import { Fold, PanelTitle, since } from './Fold';
 import { readIntel, stageLabel as beelieStageLabel, TEMPERATURE_LABEL } from '../../../supabase/functions/_shared/automation/beelie.ts';
 import { BeeliePanel } from './BeeliePanel';
+import { useAssistantName } from './CorrectBeelie';
 import { MenuNavFold } from './MenuNavFold';
 import { MetaLeadForm } from '@/features/engagement/MetaLeadForm';
 
@@ -47,6 +48,7 @@ export function LeadDrawer({ leadId }: { leadId: string }) {
 
 export function LeadProfile({ row, onClose, standalone = false }: { row: LeadRow; onClose?: () => void; standalone?: boolean }) {
   const { lead, company: c, score } = row;
+  const assistente = useAssistantName();
   const service = useService();
   const { toast } = useApp();
   const navigate = useNavigate();
@@ -120,7 +122,7 @@ export function LeadProfile({ row, onClose, standalone = false }: { row: LeadRow
         </div>
 
         <div className="flex flex-col gap-2.5">
-          <Fold leadId={lead.id} id="beelie" title="Inteligência comercial · Beelie" positive={ev.beelie.pos} summary={ev.beelie.summary}>
+          <Fold leadId={lead.id} id="beelie" title={`Inteligência comercial · ${assistente}`} positive={ev.beelie.pos} summary={ev.beelie.summary}>
             <BeeliePanel lead={lead} />
           </Fold>
           <MenuNavFold leadId={lead.id} />

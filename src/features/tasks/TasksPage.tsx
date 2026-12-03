@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { sdrName } from '@/services/assistant/assistantSettings';
+import { useMemo, useState, type FormEvent } from 'react';
+import { CorrectBeelie, useAssistantName } from '@/features/leads/CorrectBeelie';
 import { Check, CheckCircle2, ChevronDown, Circle, Copy, ExternalLink, ListChecks, Plus } from 'lucide-react';
 import { useApp, useDb, useService } from '@/store/AppStore';
 import type { Task } from '@/core/types';
@@ -7,7 +7,7 @@ import { formatDateTime, relativeTime } from '@/core/utils';
 import { EmptyState, PageHeader, cx } from '@/components/ui';
 import { useLeadDrawer } from '@/app/useLeadDrawer';
 import { SendConnectedButton } from '@/features/leads/SendConnectedButton';
-import { BEELIE_STAGES, TEMPERATURE_LABEL, correctionLabel, stageLabel, type BeelieStage, type Temperature } from '../../../supabase/functions/_shared/automation/beelie.ts';
+import { TEMPERATURE_LABEL, correctionLabel, stageLabel } from '../../../supabase/functions/_shared/automation/beelie.ts';
 
 const SOURCE_LABEL: Record<Task['source'], string> = { manual: 'Manual', cadencia: 'Cadência', resposta: 'Resposta do lead' };
 
@@ -161,74 +161,6 @@ function TaskDetail({ leadId, pending, onOpenLead }: { leadId: string; pending?:
         Ver lead completo (histórico, dados e mensagens)
       </button>
     </div>
-  );
-}
-
-/** Nome do assistente cadastrado nas configurações (Beelie é só o padrão). */
-function useAssistantName() {
-  const [name, setName] = useState('Assistente');
-  useEffect(() => {
-    let vivo = true;
-    void sdrName().then((n) => vivo && setName(n)).catch(() => undefined);
-    return () => { vivo = false; };
-  }, []);
-  return name;
-}
-
-const TEMPS: Temperature[] = ['frio', 'morno', 'quente'];
-const STAGES = BEELIE_STAGES.filter((x) => x.id !== 'reuniao');
-
-/** "O <assistente> errou?": a pessoa diz a classificação certa e, se quiser, o porquê. */
-function CorrectBeelie({ leadId, stage, temperature, nome }: { leadId: string; stage: BeelieStage; temperature: Temperature; nome: string }) {
-  const service = useService();
-  const { toast } = useApp();
-  const [open, setOpen] = useState(false);
-  const [st, setSt] = useState<BeelieStage>(stage);
-  const [temp, setTemp] = useState<Temperature>(temperature);
-  const [reason, setReason] = useState('');
-  if (!open)
-    return (
-      <button type="button" className="font-semibold text-accent hover:underline" onClick={() => { setSt(stage); setTemp(temperature); setOpen(true); }}>
-        O {nome} errou?
-      </button>
-    );
-  const same = st === stage && temp === temperature;
-  return (
-    <form
-      className="mt-1 flex w-full flex-col gap-2 rounded-lg border border-line bg-surface p-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (same) return;
-        service.correctBeelie(leadId, { stage: st, temperature: temp }, reason);
-        setOpen(false);
-        setReason('');
-        toast(`Correção salva. O ${nome} vai usar isso como exemplo.`, 'success');
-      }}
-    >
-      <div className="text-xs font-bold text-ink-soft">Qual era a classificação certa?</div>
-      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Temperatura certa">
-        {TEMPS.map((t) => (
-          <button key={t} type="button" role="radio" aria-checked={temp === t} onClick={() => setTemp(t)}
-            className={cx('min-h-[30px] rounded-md border px-2.5 text-xs font-semibold', temp === t ? 'border-accent bg-accent-soft text-ink' : 'border-line text-ink-faint')}>
-            Lead {TEMPERATURE_LABEL[t].toLowerCase()}
-          </button>
-        ))}
-      </div>
-      <label className="flex flex-col gap-1 text-xs text-ink-faint">
-        Estágio da conversa
-        <select className="input min-h-[34px] text-sm" value={st} onChange={(e) => setSt(e.target.value as BeelieStage)}>
-          {STAGES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-faint">
-        Por quê? (opcional, ajuda o {nome} a entender)
-        <input className="input min-h-[34px] text-sm" placeholder="Ex.: só respondeu por educação, não citou problema" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
-      </label>
-      <div className="flex gap-1.5">
-        <button type="submit" className="btn-primary min-h-[34px] px-3 text-xs" disabled={same}>Salvar correção</button>
-        <button type="button" className="btn-outline min-h-[34px] px-3 text-xs" onClick={() => setOpen(false)}>Cancelar</button>
-      </div>
-    </form>
   );
 }
 

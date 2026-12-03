@@ -3,12 +3,14 @@ import type { Lead } from '@/core/types';
 import { formatDateTime } from '@/core/utils';
 import { cx } from '@/components/ui';
 import { PanelTitle } from './Fold';
+import { CorrectBeelie, useAssistantName } from './CorrectBeelie';
 import {
   BEELIE_STAGES,
   FACT_LABEL,
   INTENT_LABEL,
   NEED_AREAS,
   TEMPERATURE_LABEL,
+  correctionLabel,
   readIntel,
   type FactField,
   type Temperature,
@@ -32,11 +34,12 @@ const HIDDEN: FactField[] = ['is_right_person', 'need', 'referred_name', 'referr
 
 /** Inteligência comercial do Beelie: estágio, temperatura, necessidade e o que ele aprendeu na conversa. */
 export function BeeliePanel({ lead }: { lead: Lead }) {
+  const nome = useAssistantName();
   if (!lead.beelie) {
     return (
       <section className="rounded-xl border border-dashed border-line px-4 py-3 text-[13px] text-ink-faint">
-        <span className="flex items-center gap-2 font-bold text-ink-soft"><Bot className="h-4 w-4" /> Beelie</span>
-        Quando o lead responder, o Beelie anota aqui com quem está falando, a necessidade e o estágio da conversa.
+        <span className="flex items-center gap-2 font-bold text-ink-soft"><Bot className="h-4 w-4" /> {nome}</span>
+        Quando o lead responder, o {nome} anota aqui com quem está falando, a necessidade e o estágio da conversa.
       </section>
     );
   }
@@ -50,9 +53,18 @@ export function BeeliePanel({ lead }: { lead: Lead }) {
   return (
     <section className="rounded-xl border border-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <PanelTitle className="flex items-center gap-2"><Bot className="h-4 w-4" /> Inteligência comercial · Beelie</PanelTitle>
+        <PanelTitle className="flex items-center gap-2"><Bot className="h-4 w-4" /> Inteligência comercial · {nome}</PanelTitle>
         <span className={cx('rounded-md px-2 py-0.5 text-xs font-bold', TEMP_CLASS[intel.temperature])}>{TEMPERATURE_LABEL[intel.temperature]}</span>
       </div>
+      <div className="mt-1 text-xs">
+        <CorrectBeelie leadId={lead.id} stage={intel.stage} temperature={intel.temperature} nome={nome} />
+      </div>
+      {intel.corrections?.[0] && (
+        <div className="mt-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-ink-soft">
+          <b>Corrigido pela equipe:</b> {correctionLabel(intel.corrections[0], nome)}
+          {intel.corrections[0].reason ? <> — <i>{intel.corrections[0].reason}</i></> : null}
+        </div>
+      )}
 
       {intel.stage === 'encerrado' ? (
         <p className="mt-2 text-[13px] font-semibold text-bad">Conversa encerrada: o lead recusou ou pediu para não ser contatado.</p>
@@ -103,7 +115,7 @@ export function BeeliePanel({ lead }: { lead: Lead }) {
 
       {facts.length > 0 && (
         <div className="mt-3 border-t border-line pt-2.5">
-          <div className="text-[11.5px] font-bold uppercase tracking-wide text-ink-faint">Informações identificadas pelo Beelie</div>
+          <div className="text-[11.5px] font-bold uppercase tracking-wide text-ink-faint">Informações identificadas pelo {nome}</div>
           <ul className="mt-1.5 flex flex-col gap-1 text-[13px]">
             {facts.map(([f, v]) => (
               <li key={f} className="flex flex-wrap items-baseline gap-x-1.5">
@@ -124,7 +136,7 @@ export function BeeliePanel({ lead }: { lead: Lead }) {
 
       {updates.length > 0 && (
         <p className="mt-2.5 text-[12px] text-ink-faint">
-          Cadastro atualizado pelo Beelie: {updates.map((u) => `${u.label} → ${u.value}`).join(', ')} · {formatDateTime(updates[0].at)}. Se algo estiver errado, corrija em “Contato e CRM”: sua correção tem prioridade.
+          Cadastro atualizado pelo {nome}: {updates.map((u) => `${u.label} → ${u.value}`).join(', ')} · {formatDateTime(updates[0].at)}. Se algo estiver errado, corrija em “Contato e CRM”: sua correção tem prioridade.
         </p>
       )}
     </section>
