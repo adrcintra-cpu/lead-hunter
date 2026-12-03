@@ -487,7 +487,7 @@ export class LeadHunterService {
   }
 
   /**
-   * "O Beelie errou": uma pessoa corrige estágio e temperatura do lead. Vale na hora (o Beelie para de
+   * "O assistente errou" (Beelie ou o nome configurado): uma pessoa corrige estágio e temperatura do lead. Vale na hora (o Beelie para de
    * tratar como oportunidade) e vira exemplo nas próximas classificações de resposta.
    */
   correctBeelie(leadId: string, to: { stage: BeelieStage; temperature: Temperature }, reason?: string) {
@@ -498,7 +498,7 @@ export class LeadHunterService {
     const c = beelie.corrections![0];
     this.repo.batch(() => {
       this.repo.update('leads', leadId, { beelie } as Partial<Lead>);
-      this.log(leadId, 'lead_updated', `Classificação do Beelie corrigida: ${correctionLabel(c)}${c.reason ? ` (${c.reason})` : ''}`, { kind: 'beelie_correction', from: c.from, to: c.to });
+      this.log(leadId, 'lead_updated', `Classificação do assistente corrigida: ${correctionLabel(c, 'O assistente')}${c.reason ? ` (${c.reason})` : ''}`, { kind: 'beelie_correction', from: c.from, to: c.to });
     });
   }
 

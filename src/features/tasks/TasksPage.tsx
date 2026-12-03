@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { sdrName } from '@/services/assistant/assistantSettings';
 import { Check, CheckCircle2, ChevronDown, Circle, Copy, ExternalLink, ListChecks, Plus } from 'lucide-react';
 import { useApp, useDb, useService } from '@/store/AppStore';
 import type { Task } from '@/core/types';
@@ -90,6 +91,7 @@ function TaskDetail({ leadId, pending, onOpenLead }: { leadId: string; pending?:
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const lead = db.leads.find((l) => l.id === leadId);
   const memo = lead?.beelie;
+  const nome = useAssistantName();
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -103,25 +105,25 @@ function TaskDetail({ leadId, pending, onOpenLead }: { leadId: string; pending?:
       {memo?.stage && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-faint">
           <span>
-            BEELIE: <b className="text-ink-soft">{stageLabel(memo.stage)}</b>
+            {nome.toUpperCase()}: <b className="text-ink-soft">{stageLabel(memo.stage)}</b>
             {memo.temperature ? ` · ${TEMPERATURE_LABEL[memo.temperature]}` : ''}
             {memo.facts?.need?.value ? ` · necessidade: ${memo.facts.need.value}` : ''}
           </span>
-          <CorrectBeelie leadId={leadId} stage={memo.stage} temperature={memo.temperature} />
+          <CorrectBeelie leadId={leadId} stage={memo.stage} temperature={memo.temperature} nome={nome} />
         </div>
       )}
       {memo?.corrections?.[0] && (
         <div className="rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-ink-soft">
-          <b>Corrigido pela equipe:</b> {correctionLabel(memo.corrections[0])}
+          <b>Corrigido pela equipe:</b> {correctionLabel(memo.corrections[0], nome)}
           {memo.corrections[0].reason ? <> — <i>{memo.corrections[0].reason}</i></> : null}
-          <div className="mt-0.5 text-[11px] text-ink-faint">O Beelie usa essa correção como exemplo nas próximas respostas.</div>
+          <div className="mt-0.5 text-[11px] text-ink-faint">O {nome} usa essa correção como exemplo nas próximas respostas.</div>
         </div>
       )}
       {convo.length ? (
         <ol className="flex flex-col gap-1.5">
           {convo.map((m, i) => (
             <li key={i} className={cx('max-w-[90%] rounded-lg px-3 py-2 text-[13px] leading-snug', m.from === 'lead' ? 'self-start bg-surface' : 'self-end bg-accent-soft')}>
-              <div className="mb-0.5 text-[11px] font-semibold text-ink-faint">{m.from === 'lead' ? 'Lead' : 'BEELIE / você'} · {formatDateTime(m.at)}</div>
+              <div className="mb-0.5 text-[11px] font-semibold text-ink-faint">{m.from === 'lead' ? 'Lead' : `${nome.toUpperCase()} / você`} · {formatDateTime(m.at)}</div>
               <div className="whitespace-pre-wrap">{m.text}</div>
             </li>
           ))}
@@ -137,7 +139,7 @@ function TaskDetail({ leadId, pending, onOpenLead }: { leadId: string; pending?:
       )}
       {draft && !pending && (
         <div className="rounded-lg border border-line bg-surface p-3">
-          <div className="text-xs font-bold text-ink-soft">Resposta pronta do BEELIE (ainda não enviada)</div>
+          <div className="text-xs font-bold text-ink-soft">Resposta pronta do {nome.toUpperCase()} (ainda não enviada)</div>
           <p className="mt-1 whitespace-pre-wrap text-[13px]">{draft.finalContent}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             <SendConnectedButton messageId={draft.id} small />
@@ -162,11 +164,22 @@ function TaskDetail({ leadId, pending, onOpenLead }: { leadId: string; pending?:
   );
 }
 
+/** Nome do assistente cadastrado nas configurações (Beelie é só o padrão). */
+function useAssistantName() {
+  const [name, setName] = useState('Assistente');
+  useEffect(() => {
+    let vivo = true;
+    void sdrName().then((n) => vivo && setName(n)).catch(() => undefined);
+    return () => { vivo = false; };
+  }, []);
+  return name;
+}
+
 const TEMPS: Temperature[] = ['frio', 'morno', 'quente'];
 const STAGES = BEELIE_STAGES.filter((x) => x.id !== 'reuniao');
 
-/** "O Beelie errou?": a pessoa diz a classificação certa e, se quiser, o porquê. */
-function CorrectBeelie({ leadId, stage, temperature }: { leadId: string; stage: BeelieStage; temperature: Temperature }) {
+/** "O <assistente> errou?": a pessoa diz a classificação certa e, se quiser, o porquê. */
+function CorrectBeelie({ leadId, stage, temperature, nome }: { leadId: string; stage: BeelieStage; temperature: Temperature; nome: string }) {
   const service = useService();
   const { toast } = useApp();
   const [open, setOpen] = useState(false);
@@ -176,7 +189,7 @@ function CorrectBeelie({ leadId, stage, temperature }: { leadId: string; stage: 
   if (!open)
     return (
       <button type="button" className="font-semibold text-accent hover:underline" onClick={() => { setSt(stage); setTemp(temperature); setOpen(true); }}>
-        O Beelie errou?
+        O {nome} errou?
       </button>
     );
   const same = st === stage && temp === temperature;
@@ -189,7 +202,7 @@ function CorrectBeelie({ leadId, stage, temperature }: { leadId: string; stage: 
         service.correctBeelie(leadId, { stage: st, temperature: temp }, reason);
         setOpen(false);
         setReason('');
-        toast('Correção salva. O Beelie vai usar isso como exemplo.', 'success');
+        toast(`Correção salva. O ${nome} vai usar isso como exemplo.`, 'success');
       }}
     >
       <div className="text-xs font-bold text-ink-soft">Qual era a classificação certa?</div>
@@ -208,7 +221,7 @@ function CorrectBeelie({ leadId, stage, temperature }: { leadId: string; stage: 
         </select>
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-faint">
-        Por quê? (opcional, ajuda o Beelie a entender)
+        Por quê? (opcional, ajuda o {nome} a entender)
         <input className="input min-h-[34px] text-sm" placeholder="Ex.: só respondeu por educação, não citou problema" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
       </label>
       <div className="flex gap-1.5">

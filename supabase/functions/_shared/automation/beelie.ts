@@ -642,9 +642,9 @@ export function correctionsBrief(list: Correction[]): string {
   ].join('\n');
 }
 
-/** Como a equipe vê a última correção ("Beelie disse Oportunidade · Quente → era Abertura · Frio"). */
-export function correctionLabel(c: Correction): string {
-  return `Beelie disse ${verdict(c.from)} → era ${verdict(c.to)}`;
+/** Como a equipe vê a correção ("<assistente> disse Oportunidade · Quente → era Abertura · Frio"). O nome vem das configurações. */
+export function correctionLabel(c: Correction, assistant = 'Assistente'): string {
+  return `${assistant} disse ${verdict(c.from)} → era ${verdict(c.to)}`;
 }
 
 // ---------- memória para os prompts ----------
