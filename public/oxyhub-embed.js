@@ -118,3 +118,97 @@
   document.addEventListener("click", function () { setTimeout(send, 60); });
   send();
 })();
+
+/* Rascunhos: o que a pessoa digita fica guardado nesta aba e volta se ela sair da página (ou do sistema, no Hub)
+   e retornar antes de salvar. Só campos vazios são preenchidos de volta; senhas, cartões e arquivos nunca são guardados. */
+(function () {
+  if (window.__oxyDrafts) return;
+  window.__oxyDrafts = true;
+  var PREFIX = "oxy-draft:";
+  var TTL = 24 * 60 * 60 * 1000;
+  var SKIP = /password|senha|token|secret|cpf|cnpj|card|cart[aã]o|cvv|cvc|otp|c[oó]digo/i;
+  function page() { return location.pathname + (location.hash || ""); }
+  function fieldKey(el) {
+    var form = el.form ? el.form.getAttribute("id") || el.form.getAttribute("aria-label") || "" : "";
+    var label = el.getAttribute("name") || el.getAttribute("id") || el.getAttribute("aria-label") || el.getAttribute("placeholder") || "";
+    if (!label) {
+      var all = Array.prototype.slice.call(document.querySelectorAll("input,textarea,select"));
+      label = "#" + all.indexOf(el);
+    }
+    return form + "|" + el.tagName + "|" + label;
+  }
+  function eligible(el) {
+    if (!el || !el.tagName || el.disabled || el.readOnly) return false;
+    if (el.closest && el.closest("[data-no-draft]")) return false;
+    var tag = el.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return !SKIP.test(fieldKey(el));
+    if (tag !== "INPUT") return false;
+    var t = (el.getAttribute("type") || "text").toLowerCase();
+    if (!/^(text|search|email|url|tel|number|date|datetime-local|month|time)$/.test(t)) return false;
+    if (/cc-|one-time-code|new-password|current-password/.test(el.getAttribute("autocomplete") || "")) return false;
+    return !SKIP.test(fieldKey(el));
+  }
+  function load() {
+    try {
+      var d = JSON.parse(sessionStorage.getItem(PREFIX + page()) || "null");
+      if (!d || Date.now() - d.at > TTL) return {};
+      return d.fields || {};
+    } catch (e) { return {}; }
+  }
+  function store(fields) {
+    try {
+      if (Object.keys(fields).length) sessionStorage.setItem(PREFIX + page(), JSON.stringify({ at: Date.now(), fields: fields }));
+      else sessionStorage.removeItem(PREFIX + page());
+    } catch (e) { /* ignora */ }
+  }
+  document.addEventListener("input", function (e) {
+    var el = e.target;
+    if (!eligible(el) || !e.isTrusted) return;
+    var f = load();
+    if (el.value === "") delete f[fieldKey(el)];
+    else f[fieldKey(el)] = String(el.value).slice(0, 20000);
+    store(f);
+  }, true);
+  document.addEventListener("change", function (e) {
+    var el = e.target;
+    if (!eligible(el) || !e.isTrusted || el.tagName !== "SELECT") return;
+    var f = load();
+    f[fieldKey(el)] = el.value;
+    store(f);
+  }, true);
+  // Salvou/enviou: o rascunho daquela página deixa de valer.
+  document.addEventListener("submit", function () { setTimeout(function () { store({}); }, 0); }, true);
+  // Devolve o texto aos campos vazios (funciona com React: usa o setter nativo e dispara o evento).
+  function setNative(el, v) {
+    var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    var desc = Object.getOwnPropertyDescriptor(proto, "value");
+    if (desc && desc.set) desc.set.call(el, v); else el.value = v;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  // Cada campo novo na tela (inclusive depois de voltar à página) recebe o rascunho uma vez.
+  var seen = typeof WeakMap === "function" ? new WeakMap() : null;
+  function restore() {
+    if (!seen) return;
+    var f = load();
+    var changed = false;
+    Array.prototype.forEach.call(document.querySelectorAll("input,textarea,select"), function (el) {
+      if (!eligible(el)) return;
+      var k = fieldKey(el);
+      var info = seen.get(el);
+      if (!info) {
+        seen.set(el, { at: Date.now() });
+        if (k in f && (el.tagName === "SELECT" || el.value === "")) setNative(el, f[k]);
+        return;
+      }
+      // O sistema limpou o campo sozinho (ex.: enviou a mensagem): o rascunho daquele campo acaba.
+      if (Date.now() - info.at > 2000 && el.value === "" && k in f && document.activeElement !== el) {
+        delete f[k];
+        changed = true;
+      }
+    });
+    if (changed) store(f);
+  }
+  setInterval(restore, 600);
+  document.addEventListener("DOMContentLoaded", restore);
+})();
