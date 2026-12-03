@@ -239,9 +239,10 @@ stage: estágio sugerido (${BEELIE_STAGES.map((x) => x.id).join(', ')}). Só "re
       required: ['category', 'confidence', 'summary', 'suggestedAction', 'intent', 'extracted', 'needArea', 'temperature', 'stage'],
     },
     user: (input) => {
-      const { text, context, conversation, brief } = input as { text: string; context?: string; conversation?: { from: string; text: string }[]; brief?: string };
+      const { text, context, conversation, brief, corrections } = input as { text: string; context?: string; conversation?: { from: string; text: string }[]; brief?: string; corrections?: string };
       return [
         context ? `Contexto: ${context}` : '',
+        corrections ? `Correções da equipe (critério da casa, vale mais que a sua intuição):\n${corrections}` : '',
         brief ? `O que já se sabe do lead:\n${brief}` : '',
         conversation?.length ? `Conversa anterior (mais antiga primeiro):\n${conversation.map((m) => `[${m.from === 'lead' ? 'Lead' : 'Beelie'}] ${m.text}`).join('\n')}` : '',
         `Resposta do lead (analise ESTA):\n${text}`,

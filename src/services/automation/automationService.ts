@@ -24,7 +24,7 @@ import { digits, normalize, uid } from '@/core/utils';
 import { leadContext, type LeadHunterService } from '../leadHunterService';
 import { WhatsAppService } from '../whatsapp/whatsAppService';
 import { DEFAULT_ASSISTANT, loadAssistant, sdrName } from '@/services/assistant/assistantSettings';
-import { analyzeSignalsRules, beelieBrief, combineSignals, mergeIntel, NEED_AREAS, stageLabel } from '../../../supabase/functions/_shared/automation/beelie.ts';
+import { analyzeSignalsRules, beelieBrief, collectCorrections, combineSignals, correctionsBrief, mergeIntel, NEED_AREAS, stageLabel } from '../../../supabase/functions/_shared/automation/beelie.ts';
 
 type SendStep = Extract<CadenceStep, { type: 'send' }>;
 
@@ -674,6 +674,8 @@ export class AutomationService {
     const raw = await this.svc.ai.classifyReply(text, `Empresa ${c.tradeName ?? c.legalName}, etapa atual: ${lead.stage}`, {
       conversation: history.map((m) => ({ from: m.from === 'lead' ? 'lead' : 'beelie', text: m.text })),
       brief: beelieBrief(lead.beelie, lead),
+      // Correções da equipe ("o Beelie errou"): exemplos para ele classificar com o critério da casa.
+      corrections: correctionsBrief(collectCorrections(this.db.leads.map((l) => l.beelie))) || undefined,
     });
     const name = c.tradeName ?? c.legalName;
     const lastOutbound = [...history].reverse().find((m) => m.from === 'vendedor')?.text;

@@ -113,7 +113,7 @@ export class AIService {
   async classifyReply(
     text: string,
     context?: string,
-    extra?: { conversation?: { from: 'lead' | 'beelie'; text: string }[]; brief?: string },
+    extra?: { conversation?: { from: 'lead' | 'beelie'; text: string }[]; brief?: string; corrections?: string },
   ): Promise<ReplyAnalysis & { signals?: Partial<ConversationSignals> }> {
     try {
       const raw = await this.run('classifyReply', () => this.provider.classifyReply(text, context, extra));

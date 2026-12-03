@@ -160,7 +160,21 @@ export interface BeelieIntel {
   learned: Learned[];
   /** Campos do cadastro corrigidos por uma pessoa: a IA não sobrescreve. */
   locked: LeadField[];
+  /** Classificações do Beelie corrigidas por uma pessoa (mais recente primeiro). */
+  corrections?: Correction[];
+  /** Última classificação dada por uma pessoa: sem sinal forte novo, o Beelie não passa dela. */
+  humanVerdict?: { stage: BeelieStage; temperature: Temperature; at: string };
   updatedAt: string;
+}
+
+/** "O Beelie errou": o que ele achou, o que era de verdade e por quê. Serve de exemplo para ele aprender. */
+export interface Correction {
+  at: string;
+  /** Última mensagem do lead quando o Beelie decidiu (o que ele leu). */
+  leadText?: string;
+  from: { stage: BeelieStage; temperature: Temperature };
+  to: { stage: BeelieStage; temperature: Temperature };
+  reason?: string;
 }
 export type LeadField = 'contactName' | 'contactRole' | 'email';
 
@@ -180,6 +194,7 @@ export function readIntel(raw: unknown, at = new Date().toISOString()): BeelieIn
     objections: Array.isArray(r.objections) ? r.objections : [],
     learned: Array.isArray(r.learned) ? r.learned : [],
     locked: Array.isArray(r.locked) ? r.locked : [],
+    corrections: Array.isArray(r.corrections) ? r.corrections : [],
   };
 }
 
@@ -520,8 +535,19 @@ function setFact(intel: BeelieIntel, f: FactField, value: string, certainty: Cer
   learned.push({ label: FACT_LABEL[f], value, at, applied: false });
 }
 
+/** Sinais fortes o bastante para o Beelie passar da classificação que uma pessoa deu. */
+const STRONG: BeelieIntent[] = ['interessado', 'pediu_explicacao', 'preco', 'reuniao'];
+
 /** Estágio só avança (encerrar é a exceção); reunião exige aceite explícito. */
 function nextStage(intel: BeelieIntel, s: ConversationSignals, knownName?: string | null): BeelieStage {
+  const free = nextStageFree(intel, s, knownName);
+  const v = intel.humanVerdict;
+  // Uma pessoa corrigiu: sem sinal forte novo, não passa do que ela disse.
+  if (v && !STRONG.includes(s.intent) && free !== 'encerrado' && stageIndex(free) > stageIndex(v.stage)) return maxStage(intel.stage, v.stage);
+  return free;
+}
+
+function nextStageFree(intel: BeelieIntel, s: ConversationSignals, knownName?: string | null): BeelieStage {
   const cur = intel.stage;
   if (s.intent === 'nao_contatar' || s.intent === 'sem_interesse') return 'encerrado';
   if (cur === 'encerrado' && !['interessado', 'pediu_explicacao', 'preco', 'reuniao'].includes(s.intent)) return cur;
@@ -545,6 +571,8 @@ function nextStage(intel: BeelieIntel, s: ConversationSignals, knownName?: strin
 /** Temperatura sobe com sinais claros; só esfria quando a pessoa recusa. */
 function nextTemperature(intel: BeelieIntel, s: ConversationSignals, cur: Temperature): Temperature {
   if (s.intent === 'nao_contatar' || s.intent === 'sem_interesse') return 'frio';
+  // Uma pessoa corrigiu a temperatura: só esquenta de novo com sinal forte.
+  if (intel.humanVerdict && !STRONG.includes(s.intent)) return cur;
   let t = cur;
   if (['pediu_explicacao', 'preco', 'reuniao', 'interessado'].includes(s.intent)) t = hotter(t, 'quente');
   else if (s.intent === 'respondeu_pergunta' || intel.needArea || intel.facts.problem) t = hotter(t, 'morno');
@@ -565,6 +593,58 @@ export function markHumanEdits(currentRaw: unknown, edits: Partial<Record<LeadFi
   }
   intel.updatedAt = at;
   return intel;
+}
+
+/** Uma pessoa corrigiu a classificação do Beelie: vale na hora e vira exemplo para ele aprender. */
+export function applyCorrection(
+  currentRaw: unknown,
+  to: { stage: BeelieStage; temperature: Temperature },
+  ctx: { leadText?: string; reason?: string },
+  at: string,
+): BeelieIntel {
+  const intel = readIntel(currentRaw, at);
+  const c: Correction = {
+    at,
+    leadText: ctx.leadText?.replace(/\s+/g, ' ').trim().slice(0, 240) || undefined,
+    from: { stage: intel.stage, temperature: intel.temperature },
+    to,
+    reason: ctx.reason?.replace(/\s+/g, ' ').trim().slice(0, 200) || undefined,
+  };
+  intel.corrections = [c, ...(intel.corrections ?? [])].slice(0, 10);
+  intel.stage = to.stage;
+  intel.temperature = to.temperature;
+  intel.humanVerdict = { ...to, at };
+  intel.updatedAt = at;
+  return intel;
+}
+
+/** Junta as correções de vários leads (mais recentes primeiro), para servir de exemplo à IA. */
+export function collectCorrections(intels: unknown[], max = 8): Correction[] {
+  const all: Correction[] = [];
+  for (const raw of intels) {
+    const list = raw && typeof raw === 'object' ? (raw as { corrections?: unknown }).corrections : null;
+    if (Array.isArray(list)) for (const c of list) if (c && typeof c === 'object' && (c as Correction).to && (c as Correction).from) all.push(c as Correction);
+  }
+  return all.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, max);
+}
+
+const verdict = (v: { stage: BeelieStage; temperature: Temperature }) => `${stageLabel(v.stage)} · ${TEMPERATURE_LABEL[v.temperature]}`;
+
+/** Texto para o prompt: erros anteriores do Beelie e o certo, segundo a equipe. */
+export function correctionsBrief(list: Correction[]): string {
+  if (!list.length) return '';
+  return [
+    'A equipe corrigiu classificações suas. Aprenda com elas e use o mesmo critério em casos parecidos:',
+    ...list.map(
+      (c) =>
+        `- ${c.leadText ? `Lead disse: "${c.leadText}". ` : ''}Você classificou ${verdict(c.from)}; o certo era ${verdict(c.to)}.${c.reason ? ` Motivo: ${c.reason}` : ''}`,
+    ),
+  ].join('\n');
+}
+
+/** Como a equipe vê a última correção ("Beelie disse Oportunidade · Quente → era Abertura · Frio"). */
+export function correctionLabel(c: Correction): string {
+  return `Beelie disse ${verdict(c.from)} → era ${verdict(c.to)}`;
 }
 
 // ---------- memória para os prompts ----------

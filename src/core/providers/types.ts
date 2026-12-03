@@ -99,7 +99,7 @@ export interface AIProvider {
   classifyReply(
     text: string,
     context?: string,
-    extra?: { conversation?: { from: 'lead' | 'beelie'; text: string }[]; brief?: string },
+    extra?: { conversation?: { from: 'lead' | 'beelie'; text: string }[]; brief?: string; corrections?: string },
   ): Promise<Partial<ReplyAnalysis> & { classification?: ReplyClass } & Partial<ConversationSignals>>;
   summarizeResults(snapshot: ResultsSnapshot): Promise<string[]>;
   /** Próxima resposta da conversa, para o vendedor revisar (nunca enviada sozinha). */

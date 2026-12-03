@@ -11,7 +11,7 @@ import type { Engagement, ScoreExtras } from '@/core/scoring';
 import { DEFAULT_CADENCE } from '@/services/automation/defaultCadence';
 import { AutomationService } from '@/services/automation/automationService';
 import { sdrName } from '@/services/assistant/assistantSettings';
-import { beelieBrief, markHumanEdits } from '../../supabase/functions/_shared/automation/beelie.ts';
+import { applyCorrection, beelieBrief, correctionLabel, markHumanEdits, type BeelieStage, type Temperature } from '../../supabase/functions/_shared/automation/beelie.ts';
 import { WhatsAppService } from '@/services/whatsapp/whatsAppService';
 import {
   CLOSED_STAGES,
@@ -483,6 +483,22 @@ export class LeadHunterService {
     this.repo.batch(() => {
       this.repo.update('leads', leadId, clean as Partial<Lead>);
       this.log(leadId, 'lead_updated', `Dados atualizados: ${Object.keys(clean).filter((k) => k !== 'beelie').map((k) => LABELS[k] ?? k).join(', ')}`, { fields: Object.keys(clean).filter((k) => k !== 'beelie') });
+    });
+  }
+
+  /**
+   * "O Beelie errou": uma pessoa corrige estágio e temperatura do lead. Vale na hora (o Beelie para de
+   * tratar como oportunidade) e vira exemplo nas próximas classificações de resposta.
+   */
+  correctBeelie(leadId: string, to: { stage: BeelieStage; temperature: Temperature }, reason?: string) {
+    const lead = this.db.leads.find((l) => l.id === leadId);
+    if (!lead) return;
+    const leadText = [...this.automation.conversation(leadId)].reverse().find((m) => m.from === 'lead')?.text;
+    const beelie = applyCorrection(lead.beelie, to, { leadText, reason }, nowIso());
+    const c = beelie.corrections![0];
+    this.repo.batch(() => {
+      this.repo.update('leads', leadId, { beelie } as Partial<Lead>);
+      this.log(leadId, 'lead_updated', `Classificação do Beelie corrigida: ${correctionLabel(c)}${c.reason ? ` (${c.reason})` : ''}`, { kind: 'beelie_correction', from: c.from, to: c.to });
     });
   }
 

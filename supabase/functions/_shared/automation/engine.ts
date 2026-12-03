@@ -11,7 +11,7 @@ import { emailHtml, sendEmail } from '../channels/resend.ts';
 import { emailProblem } from './emailCheck.ts';
 import { inWindow, nextDayWindow, plan, startOfDayBRT, type Effect, type PlanContext } from './planner.ts';
 import { instagramFromKnowledge, siteFromKnowledge, withSiteInvite, ADVANCED_STAGES, analyzeReplyRules, checkInterest, hasRealInterest, looksAutomated, messageStage, normalizeAnalysis, parseSubject, renderTemplate, replyDecision, withOptOutFooter, type TemplateData } from './replies.ts';
-import { analyzeSignalsRules, beelieBrief, cleanPersonName, combineSignals, mergeIntel, NEED_AREAS, stageLabel, type ConversationSignals } from './beelie.ts';
+import { analyzeSignalsRules, beelieBrief, cleanPersonName, collectCorrections, combineSignals, correctionsBrief, mergeIntel, NEED_AREAS, stageLabel, type ConversationSignals } from './beelie.ts';
 import { INBOUND_ORIGIN, SITE_ORIGIN, SITE_TOPIC_LABEL, type SiteTopic } from './unknownInbound.ts';
 import { META_ORIGIN, metaFormContext } from '../meta/leads.ts';
 import { EMAIL_CAMPAIGN_DAILY_CAP, feedCampaigns, QR_CAMPAIGN_DAILY_CAP } from './feeder.ts';
@@ -1118,6 +1118,12 @@ async function suggestReplyDraft(db: Db, ownerId: string, lead: Row, company: Ro
   }
 }
 
+/** Últimas correções da equipe ("o Beelie errou"), em todos os leads do dono: exemplos para a classificação. */
+async function teamCorrections(db: Db, ownerId: string): Promise<string | undefined> {
+  const { data } = await db.from('leads').select('beelie').eq('owner_id', ownerId).not('beelie->corrections', 'is', null).order('updated_at', { ascending: false }).limit(40);
+  return correctionsBrief(collectCorrections(((data ?? []) as Row[]).map((r) => r.beelie))) || undefined;
+}
+
 /** Mesmo comportamento de AutomationService.receiveReply no app. */
 export async function handleInbound(db: Db, i: { ownerId: string; leadId: string; channel: SendChannel; from: string; body: string; externalId?: string; receivedAt?: string; /** WhatsApp conectado: a tarefa só é criada depois de saber se o Beelie responde sozinho. */ deferTask?: boolean }) {
   const text = i.body.trim();
@@ -1142,6 +1148,7 @@ export async function handleInbound(db: Db, i: { ownerId: string; leadId: string
         context: `Empresa ${name}, etapa atual: ${lead.stage}`,
         conversation: history.map((m) => ({ from: m.from === 'lead' ? 'lead' : 'beelie', text: m.text })),
         brief: beelieBrief(lead.beelie, { contactName: lead.contact_name, contactRole: lead.contact_role, email: lead.email }),
+        corrections: await teamCorrections(db, i.ownerId),
       });
       cls = normalizeAnalysis(run.output, text);
       aiSignals = run.output;
