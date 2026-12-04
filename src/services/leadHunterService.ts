@@ -453,8 +453,11 @@ export class LeadHunterService {
   scoreExtras(lead: Lead): ScoreExtras {
     const replies = this.db.inbound.filter((r) => r.leadId === lead.id && r.classification !== 'ausente');
     const has = (c: string) => replies.some((r) => r.classification === c);
-    const engagement: Engagement =
-      lead.stage === 'reuniao' || has('reuniao')
+    // Recusa atual (etapa "Não interessado" ou conversa encerrada) vale mais que um interesse antigo.
+    const closed = lead.stage === 'nao_interessado' || (lead.beelie as { stage?: string } | undefined)?.stage === 'encerrado';
+    const engagement: Engagement = closed
+      ? 'nao_interessado'
+      : lead.stage === 'reuniao' || has('reuniao')
         ? 'reuniao'
         : lead.stage === 'interessado' || has('interessado')
           ? 'interessado'
