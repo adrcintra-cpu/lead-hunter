@@ -43,6 +43,10 @@ export function BeeliePanel({ lead }: { lead: Lead }) {
   useEffect(() => {
     if (closedStage && lead.stage !== 'nao_interessado' && lead.stage !== 'cliente') service.closeLead(lead.id);
   }, [closedStage, lead.id, lead.stage, service]);
+  // Recusou mas o score ainda está alto (calculado antes): recalcula uma vez, já com o limite de quem recusou.
+  useEffect(() => {
+    if (lead.stage === 'nao_interessado' && lead.currentScore > 25) void service.rescore(lead.id).catch(() => undefined);
+  }, [lead.id, lead.stage, lead.currentScore, service]);
   if (!lead.beelie) {
     return (
       <section className="rounded-xl border border-dashed border-line px-4 py-3 text-[13px] text-ink-faint">

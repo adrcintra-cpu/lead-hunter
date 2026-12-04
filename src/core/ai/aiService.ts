@@ -77,7 +77,11 @@ export class AIService {
 
   private buildScore(company: Company, profile: Profile, leadId: string, extras: ScoreExtras, adjustment: number, reason: string): LeadScore {
     const base = ruleScore(company, profile, extras);
-    const score = Math.max(0, Math.min(100, base.total + adjustment));
+    // Recusou ou pediu para não ser contatado: o lead não pode seguir como quente, por melhor que seja o perfil.
+    const refused = extras.engagement === 'nao_interessado';
+    const REFUSED_CAP = 25;
+    const raw = Math.max(0, Math.min(100, base.total + adjustment));
+    const score = refused ? Math.min(raw, REFUSED_CAP) : raw;
     const tier = tierOf(score);
     const top = [...base.rules].sort((a, b) => b.points / b.max - a.points / a.max);
     return {
@@ -88,7 +92,7 @@ export class AIService {
       ruleScore: base.total,
       aiAdjustment: adjustment,
       breakdown: base.rules,
-      justification: `Base de regras ${base.total}: ${top.slice(0, 2).map((r) => r.evidence).join('; ')}. Ajuste da IA ${adjustment >= 0 ? '+' : ''}${adjustment}: ${reason}.`,
+      justification: `${refused && raw > REFUSED_CAP ? `Limitado a ${REFUSED_CAP}: o lead disse que não tem interesse (perfil daria ${raw}). ` : ''}Base de regras ${base.total}: ${top.slice(0, 2).map((r) => r.evidence).join('; ')}. Ajuste da IA ${adjustment >= 0 ? '+' : ''}${adjustment}: ${reason}.`,
       model: this.provider.model,
       promptVersion: this.provider.promptVersion,
       createdAt: nowIso(),

@@ -498,6 +498,7 @@ export class LeadHunterService {
       this.repo.update('leads', leadId, { stage: 'nao_interessado', nextAction: 'Agradecer e encerrar a prospecção. Não insistir.', nextActionAt: undefined } as Partial<Lead>);
       this.log(leadId, 'lead_updated', 'Lead movido para Não interessado: a conversa foi encerrada (recusa).', { kind: 'closed_by_beelie' });
     });
+    void this.rescore(leadId).catch(() => undefined);
   }
 
   correctBeelie(leadId: string, to: { stage: BeelieStage; temperature: Temperature }, reason?: string) {
