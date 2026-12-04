@@ -1241,6 +1241,13 @@ export async function handleInbound(db: Db, i: { ownerId: string; leadId: string
   // Quem já pediu para parar ou disse que não tem interesse não volta para "respondeu" com uma mensagem neutra.
   const keepClosed = lead.stage === 'nao_interessado' && !d.stage?.force && d.stage?.to === 'respondeu';
   if (d.stage && !keepClosed && lead.stage !== d.stage.to && (d.stage.force || !ADVANCED_STAGES.includes(lead.stage))) await setStage(db, lead.id, d.stage.to);
+  // Recusa (pela resposta ou pela leitura do Beelie): fecha sozinho, sem depender de alguém abrir o lead.
+  const refused = cls.category === 'nao_interessado' || cls.category === 'sem_contato' || intelResult?.intel?.stage === 'encerrado';
+  if (refused && lead.stage !== 'cliente') {
+    const capped = Math.min(Number(lead.current_score ?? 0), 25);
+    await db.from('leads').update({ stage: 'nao_interessado', current_score: capped, score_tier: 'baixa', next_action: 'Agradecer e encerrar a prospecção. Não insistir.', next_action_at: null }).eq('id', lead.id);
+    await log(db, i.ownerId, lead.id, 'lead_updated', 'Lead encerrado automaticamente: recusou ou pediu para não ser contatado (score limitado a 25).', { kind: 'closed_by_beelie' });
+  }
   const suggestion = d.suppress ? null : await suggestReplyDraft(db, i.ownerId, lead, company, i.channel, cls.category, camp?.id);
   if (suggestion) await log(db, i.ownerId, lead.id, 'message_generated', 'IA sugeriu uma resposta', { kind: 'reply_suggestion', messageId: suggestion.id, note: suggestion.note, intent: suggestion.intent });
   let task: { title: string; description: string; campaignId: string | null; ownerName: string | null; dueAt: string } | null = null;

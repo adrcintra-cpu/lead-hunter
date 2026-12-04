@@ -496,9 +496,10 @@ export class LeadHunterService {
   /** Conversa encerrada (recusa ou pedido de não contato): sai da prospecção, sem próxima ação de insistir. */
   closeLead(leadId: string) {
     const lead = this.db.leads.find((l) => l.id === leadId);
-    if (!lead || lead.stage === 'nao_interessado' || lead.stage === 'cliente') return;
+    if (!lead || lead.stage === 'cliente') return;
+    if (lead.stage === 'nao_interessado' && lead.currentScore <= 25) return;
     this.repo.batch(() => {
-      this.repo.update('leads', leadId, { stage: 'nao_interessado', nextAction: 'Agradecer e encerrar a prospecção. Não insistir.', nextActionAt: undefined } as Partial<Lead>);
+      this.repo.update('leads', leadId, { stage: 'nao_interessado', currentScore: Math.min(lead.currentScore, 25), scoreTier: 'baixa', nextAction: 'Agradecer e encerrar a prospecção. Não insistir.', nextActionAt: undefined } as Partial<Lead>);
       this.log(leadId, 'lead_updated', 'Lead movido para Não interessado: a conversa foi encerrada (recusa).', { kind: 'closed_by_beelie' });
     });
     void this.rescore(leadId).catch(() => undefined);
@@ -513,7 +514,7 @@ export class LeadHunterService {
     this.repo.batch(() => {
       // Encerrado pela equipe: o lead sai da prospecção (sem próxima ação de insistir e fora das cadências).
       const closed = to.stage === 'encerrado'
-        ? ({ stage: 'nao_interessado', nextAction: 'Agradecer e encerrar a prospecção. Não insistir.', nextActionAt: undefined } as Partial<Lead>)
+        ? ({ stage: 'nao_interessado', currentScore: Math.min(lead.currentScore, 25), scoreTier: 'baixa', nextAction: 'Agradecer e encerrar a prospecção. Não insistir.', nextActionAt: undefined } as Partial<Lead>)
         : {};
       this.repo.update('leads', leadId, { beelie, ...closed } as Partial<Lead>);
       this.log(leadId, 'lead_updated', `Classificação do assistente corrigida: ${correctionLabel(c, 'O assistente')}${c.reason ? ` (${c.reason})` : ''}`, { kind: 'beelie_correction', from: c.from, to: c.to });

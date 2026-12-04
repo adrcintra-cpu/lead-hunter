@@ -41,7 +41,7 @@ export function BeeliePanel({ lead }: { lead: Lead }) {
   // Conversa já encerrada (inclusive correções antigas): o lead sai da prospecção e não fica "responder à objeção".
   const closedStage = (lead.beelie as { stage?: string } | undefined)?.stage === 'encerrado';
   useEffect(() => {
-    if (closedStage && lead.stage !== 'nao_interessado' && lead.stage !== 'cliente') service.closeLead(lead.id);
+    if (closedStage && lead.stage !== 'cliente' && (lead.stage !== 'nao_interessado' || lead.currentScore > 25)) service.closeLead(lead.id);
   }, [closedStage, lead.id, lead.stage, service]);
   // Recusou mas o score ainda está alto (calculado antes): recalcula uma vez, já com o limite de quem recusou.
   useEffect(() => {
