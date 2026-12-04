@@ -490,6 +490,16 @@ export class LeadHunterService {
    * "O assistente errou" (Beelie ou o nome configurado): uma pessoa corrige estágio e temperatura do lead. Vale na hora (o Beelie para de
    * tratar como oportunidade) e vira exemplo nas próximas classificações de resposta.
    */
+  /** Conversa encerrada (recusa ou pedido de não contato): sai da prospecção, sem próxima ação de insistir. */
+  closeLead(leadId: string) {
+    const lead = this.db.leads.find((l) => l.id === leadId);
+    if (!lead || lead.stage === 'nao_interessado' || lead.stage === 'cliente') return;
+    this.repo.batch(() => {
+      this.repo.update('leads', leadId, { stage: 'nao_interessado', nextAction: 'Agradecer e encerrar a prospecção. Não insistir.', nextActionAt: undefined } as Partial<Lead>);
+      this.log(leadId, 'lead_updated', 'Lead movido para Não interessado: a conversa foi encerrada (recusa).', { kind: 'closed_by_beelie' });
+    });
+  }
+
   correctBeelie(leadId: string, to: { stage: BeelieStage; temperature: Temperature }, reason?: string) {
     const lead = this.db.leads.find((l) => l.id === leadId);
     if (!lead) return;

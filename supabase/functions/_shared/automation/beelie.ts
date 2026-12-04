@@ -189,7 +189,8 @@ export function readIntel(raw: unknown, at = new Date().toISOString()): BeelieIn
     ...base,
     ...r,
     stage: BEELIE_STAGES.some((s) => s.id === r.stage) ? (r.stage as BeelieStage) : base.stage,
-    temperature: HEAT.includes(r.temperature as Temperature) ? (r.temperature as Temperature) : base.temperature,
+    // Encerrado é sempre frio (corrige também registros antigos gravados como "Encerrado · Quente").
+    temperature: r.stage === 'encerrado' ? 'frio' : HEAT.includes(r.temperature as Temperature) ? (r.temperature as Temperature) : base.temperature,
     facts: r.facts && typeof r.facts === 'object' ? r.facts : {},
     objections: Array.isArray(r.objections) ? r.objections : [],
     learned: Array.isArray(r.learned) ? r.learned : [],

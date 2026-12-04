@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { Bot, Check } from 'lucide-react';
+import { useService } from '@/store/AppStore';
 import type { Lead } from '@/core/types';
 import { formatDateTime } from '@/core/utils';
 import { cx } from '@/components/ui';
@@ -35,6 +37,12 @@ const HIDDEN: FactField[] = ['is_right_person', 'need', 'referred_name', 'referr
 /** Inteligência comercial do Beelie: estágio, temperatura, necessidade e o que ele aprendeu na conversa. */
 export function BeeliePanel({ lead }: { lead: Lead }) {
   const nome = useAssistantName();
+  const service = useService();
+  // Conversa já encerrada (inclusive correções antigas): o lead sai da prospecção e não fica "responder à objeção".
+  const closedStage = (lead.beelie as { stage?: string } | undefined)?.stage === 'encerrado';
+  useEffect(() => {
+    if (closedStage && lead.stage !== 'nao_interessado' && lead.stage !== 'cliente') service.closeLead(lead.id);
+  }, [closedStage, lead.id, lead.stage, service]);
   if (!lead.beelie) {
     return (
       <section className="rounded-xl border border-dashed border-line px-4 py-3 text-[13px] text-ink-faint">
