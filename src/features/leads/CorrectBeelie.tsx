@@ -56,7 +56,7 @@ export function CorrectBeelie({ leadId, stage, temperature, nome }: { leadId: st
       </div>
       <label className="flex flex-col gap-1 text-xs text-ink-faint">
         Estágio da conversa
-        <select className="input min-h-[34px] text-sm" value={st} onChange={(e) => setSt(e.target.value as BeelieStage)}>
+        <select className="input min-h-[34px] text-sm" value={st} onChange={(e) => { const v = e.target.value as BeelieStage; setSt(v); if (v === 'encerrado') setTemp('frio'); }}>
           {STAGES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
       </label>

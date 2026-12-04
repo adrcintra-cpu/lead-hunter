@@ -603,6 +603,8 @@ export function applyCorrection(
   at: string,
 ): BeelieIntel {
   const intel = readIntel(currentRaw, at);
+  // Conversa encerrada (recusou ou pediu para não ser contatado) nunca fica quente.
+  if (to.stage === 'encerrado') to = { ...to, temperature: 'frio' };
   const c: Correction = {
     at,
     leadText: ctx.leadText?.replace(/\s+/g, ' ').trim().slice(0, 240) || undefined,

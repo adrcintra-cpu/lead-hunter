@@ -497,7 +497,11 @@ export class LeadHunterService {
     const beelie = applyCorrection(lead.beelie, to, { leadText, reason }, nowIso());
     const c = beelie.corrections![0];
     this.repo.batch(() => {
-      this.repo.update('leads', leadId, { beelie } as Partial<Lead>);
+      // Encerrado pela equipe: o lead sai da prospecção (sem próxima ação de insistir e fora das cadências).
+      const closed = to.stage === 'encerrado'
+        ? ({ stage: 'nao_interessado', nextAction: 'Agradecer e encerrar a prospecção. Não insistir.', nextActionAt: undefined } as Partial<Lead>)
+        : {};
+      this.repo.update('leads', leadId, { beelie, ...closed } as Partial<Lead>);
       this.log(leadId, 'lead_updated', `Classificação do assistente corrigida: ${correctionLabel(c, 'O assistente')}${c.reason ? ` (${c.reason})` : ''}`, { kind: 'beelie_correction', from: c.from, to: c.to });
     });
   }
