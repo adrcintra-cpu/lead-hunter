@@ -214,7 +214,7 @@ export function AssistantCard() {
                 <button type="button" className="btn-outline min-h-[40px] px-3" onClick={() => void testStt()} disabled={stt.state === 'loading'}>
                   {stt.state === 'loading' ? <Spinner /> : <Play className="h-4 w-4" />} Testar se o {s.name || 'assistente'} entende áudio
                 </button>
-                {stt.msg ? <span className={cx('text-xs', stt.state === 'ok' ? 'text-ok' : 'text-warn')}>{stt.msg}</span> : null}
+                {stt.msg ? <span className={cx('text-xs', stt.state === 'ok' ? 'text-good' : 'text-warn')}>{stt.msg}</span> : null}
               </div>
             )}
             {whatsappQrAvailable && conn && conn.audio === false && (
