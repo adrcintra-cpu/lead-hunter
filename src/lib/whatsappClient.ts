@@ -86,6 +86,7 @@ async function voicePreview(voice: string, name: string): Promise<string> {
 export const whatsappClient = {
   voicePreview,
   /** Sem número: o principal, ou outro conectado (para saber se dá para enviar). */
+  sttTest: () => call<{ ok: boolean; text: string; reason: string; detail?: string }>('/whatsapp/stt-test', {}),
   status: (slot?: string) => call<WaStatusView>(slot ? `/whatsapp/status?slot=${encodeURIComponent(slot)}` : '/whatsapp/status'),
   connect: (slot?: string) => call<WaStatusView>('/whatsapp/connect', slot ? { slot } : {}),
   /** Conectar sem QR: o WhatsApp gera um código para digitar no celular. */

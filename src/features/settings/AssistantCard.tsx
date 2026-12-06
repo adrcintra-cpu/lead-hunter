@@ -20,6 +20,16 @@ export function AssistantCard() {
   const [s, setS] = useState<AssistantSettings | null>(null);
   const [prefs, setPrefs] = useState<AssistantPrefs>(DEFAULT_PREFS);
   const [prefsAvailable, setPrefsAvailable] = useState(true);
+  const [stt, setStt] = useState<{ state: 'idle' | 'loading' | 'ok' | 'fail'; msg: string }>({ state: 'idle', msg: '' });
+  const testStt = async () => {
+    setStt({ state: 'loading', msg: '' });
+    try {
+      const r = await whatsappClient.sttTest();
+      setStt(r.ok ? { state: 'ok', msg: `Funcionando. Ouvi: “${r.text}”` } : { state: 'fail', msg: `Não está funcionando: ${r.reason}.${r.detail ? ` (${r.detail})` : ''}` });
+    } catch (e) {
+      setStt({ state: 'fail', msg: `Não consegui falar com o serviço do WhatsApp: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
   const conn = useWhatsAppConnection();
   const [ownerDraft, setOwnerDraft] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
@@ -199,6 +209,14 @@ export function AssistantCard() {
               </div>
             </div>
             <p className="mt-2 text-xs text-ink-faint">O {s.name || 'assistente'} sempre digita. Só responde com voz quando o lead pede (“manda um áudio”, “fala por áudio”), e na mensagem seguinte volta a digitar. Áudio recebido do lead é entendido e respondido por escrito. Se a voz falhar, a resposta sai em texto.</p>
+            {whatsappQrAvailable && (
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button type="button" className="btn-outline min-h-[40px] px-3" onClick={() => void testStt()} disabled={stt.state === 'loading'}>
+                  {stt.state === 'loading' ? <Spinner /> : <Play className="h-4 w-4" />} Testar se o {s.name || 'assistente'} entende áudio
+                </button>
+                {stt.msg ? <span className={cx('text-xs', stt.state === 'ok' ? 'text-ok' : 'text-warn')}>{stt.msg}</span> : null}
+              </div>
+            )}
             {whatsappQrAvailable && conn && conn.audio === false && (
               <p className="mt-2 text-xs text-warn">A voz da IA ainda não está configurada no servidor: adicione OPENAI_API_KEY nas variáveis do Railway. Até lá, quando o lead pedir áudio, a resposta sai em texto.</p>
             )}

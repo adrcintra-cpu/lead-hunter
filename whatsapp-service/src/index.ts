@@ -5,7 +5,8 @@ import { log } from './log.js';
 import { MAIN_SLOT, SessionManager, SLOT_RE } from './sessionManager.js';
 import { CampaignQueue } from './campaignQueue.js';
 import { timingSafeEqual } from 'node:crypto';
-import { ttsAvailable, voicePreview } from './tts.js';
+import { textToSpeech, transcribe, ttsAvailable, voicePreview } from './tts.js';
+import { mediaFailReason } from './vision.js';
 
 /**
  * Serviço de WhatsApp do Lead Hunter (conexão por QR code).
@@ -216,6 +217,20 @@ function optionalSlot(body: Record<string, unknown>, query?: URLSearchParams): s
 
 const routes: Record<string, { method: 'GET' | 'POST'; kind: string; handler: Handler }> = {
   '/whatsapp/status': { method: 'GET', kind: 'status', handler: async (u, _b, q) => ({ ...(await manager.status(u, optionalSlot({}, q))), audio: ttsAvailable() }) },
+  // Teste de ouvido: gera uma frase com a voz da OpenAI e transcreve de volta (mesmo caminho dos áudios recebidos).
+  '/whatsapp/stt-test': {
+    method: 'POST',
+    kind: 'status',
+    handler: async () => {
+      try {
+        const audio = await textToSpeech('Teste de áudio do Beelie, um dois três.', 'cedar', 'opus');
+        const text = await transcribe(audio, 'audio/ogg');
+        return { ok: !!text, text, reason: text ? '' : 'a transcrição voltou vazia' };
+      } catch (err) {
+        return { ok: false, text: '', reason: mediaFailReason(err), detail: (err instanceof Error ? err.message : String(err)).slice(0, 240) };
+      }
+    },
+  },
   '/whatsapp/connect': { method: 'POST', kind: 'connect', handler: (u, b) => manager.connect(u, slotOf(b)) },
   '/whatsapp/pair': {
     method: 'POST',
