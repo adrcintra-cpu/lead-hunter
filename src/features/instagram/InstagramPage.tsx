@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Circle, Link2, RefreshCw, Unplug } from 'lucide-react';
 import { InboxTab } from './InboxTab';
 import { useApp } from '@/store/AppStore';
@@ -91,7 +91,7 @@ export function InstagramPage() {
 
       {tab === 'visao' && <Overview status={status} accounts={accounts} settings={settings} goTo={(t) => setParams({ aba: t }, { replace: true })} />}
       {tab === 'inbox' && settings && accounts && (
-        <InboxTab settings={settings} canWrite={canWrite} connected={accounts.some((a) => effectiveStatus(a) === 'conectado')} />
+        <InboxTab key={`${params.get("filtro") ?? ""}-${params.get("classe") ?? ""}`} settings={settings} canWrite={canWrite} connected={accounts.some((a) => effectiveStatus(a) === 'conectado')} />
       )}
       {tab === 'contas' && <Accounts status={status} accounts={accounts} isAdmin={isAdmin} reload={load} />}
       {tab === 'config' && settings && accounts && (
@@ -112,15 +112,17 @@ function Overview({ status, accounts, settings, goTo }: { status: IgStatus | nul
     { done: connected, label: 'Conta do Instagram conectada', hint: 'Pelo login oficial do Facebook. A senha nunca passa pelo OxyHub.', tab: 'contas' as Tab },
     { done: !!settings?.enabled, label: 'Módulo ligado', hint: 'Em Configurações. Desligado, nada roda.', tab: 'config' as Tab },
   ];
-  const cards: [string, number | undefined][] = [
-    ['Perfis analisados', m?.perfis],
-    ['Oportunidades identificadas', m?.oportunidades],
-    ['Comentários sugeridos', m?.sugeridos],
-    ['Comentários aprovados', m?.aprovados],
-    ['Mensagens recebidas', m?.recebidas],
-    ['Atendimentos', m?.atendimentos],
-    ['Leads qualificados', m?.qualificados],
-    ['Reuniões', m?.reunioes],
+  const navigate = useNavigate();
+  // Cada indicador abre a lista de onde ele vem.
+  const cards: [string, number | undefined, string][] = [
+    ['Perfis analisados', m?.perfis, '/engajamento'],
+    ['Oportunidades identificadas', m?.oportunidades, '/engajamento'],
+    ['Comentários sugeridos', m?.sugeridos, '/engajamento'],
+    ['Comentários aprovados', m?.aprovados, '/engajamento'],
+    ['Mensagens recebidas', m?.recebidas, '/instagram?aba=inbox&filtro=todas'],
+    ['Atendimentos', m?.atendimentos, '/instagram?aba=inbox&filtro=todas'],
+    ['Leads qualificados', m?.qualificados, '/instagram?aba=inbox&filtro=todas&classe=lead'],
+    ['Reuniões', m?.reunioes, '/instagram?aba=inbox&filtro=todas&classe=reuniao'],
   ];
   return (
     <>
@@ -147,11 +149,11 @@ function Overview({ status, accounts, settings, goTo }: { status: IgStatus | nul
       </section>
 
       <section aria-label="Indicadores" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {cards.map(([label, n]) => (
-          <div key={label} className="card px-4 py-3.5">
+        {cards.map(([label, n, to]) => (
+          <button key={label} type="button" onClick={() => navigate(to)} className="card px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" title={`Ver ${label.toLowerCase()}`}>
             <div className="text-xs text-ink-faint">{label}</div>
             {n === undefined ? <Skeleton className="mt-1.5 h-7 w-12" /> : <div className="mt-0.5 text-2xl font-extrabold tabular-nums">{n}</div>}
-          </div>
+          </button>
         ))}
       </section>
       <p className="-mt-2 text-xs text-ink-faint">Números reais do módulo. As mensagens contam a partir do momento em que o módulo é ligado; perfis e oportunidades começam com o Radar.</p>

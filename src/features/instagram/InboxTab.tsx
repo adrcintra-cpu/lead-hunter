@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Bot, ExternalLink, RefreshCw, Send, Sparkles, UserRound } from 'lucide-react';
 import { useApp } from '@/store/AppStore';
 import { EmptyState, ErrorBox, Skeleton, Spinner, cx } from '@/components/ui';
@@ -35,7 +35,11 @@ const who = (c: IgConversation) => c.name || (c.username ? `@${c.username}` : 'C
 /** Instagram Inbox: conversas do Direct, sugestão do BEELIE e envio aprovado pela equipe. */
 export function InboxTab({ settings, canWrite, connected }: { settings: IgSettings; canWrite: boolean; connected: boolean }) {
   const [convs, setConvs] = useState<IgConversation[] | null>(null);
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('abertas');
+  const [params] = useSearchParams();
+  const fromUrl = params.get('filtro');
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>(FILTERS.some((f) => f.id === fromUrl) ? (fromUrl as (typeof FILTERS)[number]['id']) : 'abertas');
+  // Vindo de um indicador da Visão geral: só leads (classe=lead) ou só reuniões (classe=reuniao).
+  const classe = params.get('classe');
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -58,8 +62,11 @@ export function InboxTab({ settings, canWrite, connected }: { settings: IgSettin
   }, [loadConvs]);
 
   const list = useMemo(
-    () => (convs ?? []).filter((c) => (filter === 'todas' ? true : filter === 'abertas' ? c.status === 'aberta' : c.status === filter)),
-    [convs, filter],
+    () =>
+      (convs ?? [])
+        .filter((c) => (filter === 'todas' ? true : filter === 'abertas' ? c.status === 'aberta' : c.status === filter))
+        .filter((c) => (classe === 'lead' ? !!c.leadId : classe === 'reuniao' ? c.classification === 'reuniao' : true)),
+    [convs, filter, classe],
   );
   const current = (convs ?? []).find((c) => c.id === selected) ?? null;
 
