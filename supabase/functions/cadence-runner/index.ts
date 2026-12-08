@@ -20,7 +20,16 @@ Deno.serve(async (req) => {
     const silentNavs = await closeSilentNavigations(db).catch(() => 0);
     // Curtida automática no Instagram (só para quem ligou; 1 por vez, com intervalo e limite diário)
     const likes = await likeDue(db).catch(() => ({ liked: 0, skipped: 0 }));
-    return Response.json({ ...summary, silentNavs, likes });
+    // Fila diária de perfis para engajar (Instagram/LinkedIn): pronta às 7h de Brasília, todo dia.
+    let engagement: unknown = null;
+    const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+    if (hm >= '07:00' && hm < '07:15') {
+      const url = `${Deno.env.get('SUPABASE_URL')}/functions/v1/engagement`;
+      engagement = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' }, body: '{}' })
+        .then((r) => r.json())
+        .catch((e) => ({ error: String(e) }));
+    }
+    return Response.json({ ...summary, silentNavs, likes, engagement });
   } catch (err) {
     return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }

@@ -42,7 +42,7 @@ jobs:
       - name: providers
         run: supabase functions deploy providers --project-ref "$PROJECT_REF" --use-api --yes
       - name: engagement
-        run: supabase functions deploy engagement --project-ref "$PROJECT_REF" --use-api --yes
+        run: supabase functions deploy engagement --project-ref "$PROJECT_REF" --no-verify-jwt --use-api --yes
       - name: instagram-auth
         run: supabase functions deploy instagram-auth --project-ref "$PROJECT_REF" --use-api --yes
       - name: instagram-agent

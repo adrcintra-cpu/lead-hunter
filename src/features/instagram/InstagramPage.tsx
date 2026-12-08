@@ -420,6 +420,44 @@ function GeneralSettings({ settings, accounts, isAdmin, ownerId, onSaved }: { se
         </span>
       </label>
 
+      <fieldset className="mt-5 rounded-xl border border-line px-4 py-4">
+        <legend className="px-1 text-sm font-bold">Comentou palavra-chave, recebe mensagem no Direct</legend>
+        <label className="flex items-start gap-2.5">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--accent))]" checked={s.commentDm.enabled} disabled={lock} onChange={(e) => setS({ ...s, commentDm: { ...s.commentDm, enabled: e.target.checked } })} />
+          <span className="text-xs text-ink-faint">
+            Quando alguém comentar uma das palavras abaixo num post da sua conta, o BEELIE manda uma mensagem no Direct dessa pessoa (uma por comentário, regra do Instagram). Se ela responder, a conversa segue no Inbox com o BEELIE. Precisa do módulo ligado e do campo “comments” assinado no webhook do app da Meta.
+          </span>
+        </label>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="ig-kw" className="label">Palavras-chave (separadas por vírgula)</label>
+            <input
+              id="ig-kw"
+              className="input"
+              placeholder="quero, preço, valor, info"
+              value={s.commentDm.keywords.join(', ')}
+              disabled={lock}
+              onChange={(e) => setS({ ...s, commentDm: { ...s.commentDm, keywords: e.target.value.split(',').map((x) => x.trimStart()) } })}
+            />
+            <p className="mt-1 text-xs text-ink-faint">Sem diferença de acento ou maiúscula. Vale a palavra inteira (“quero” não pega “requeijão”).</p>
+          </div>
+          <div>
+            <label htmlFor="ig-kwtext" className="label">Mensagem enviada no Direct</label>
+            <textarea
+              id="ig-kwtext"
+              rows={3}
+              maxLength={900}
+              className="input py-2.5 text-[13px] leading-relaxed"
+              placeholder="Oi{nome}! Vi seu comentário e te chamei aqui pra te passar os detalhes. Me conta rapidinho: o que você procura?"
+              value={s.commentDm.text}
+              disabled={lock}
+              onChange={(e) => setS({ ...s, commentDm: { ...s.commentDm, text: e.target.value } })}
+            />
+            <p className="mt-1 text-xs text-ink-faint">{'{nome}'} vira “, @usuario”. Em branco, usa o texto de exemplo.</p>
+          </div>
+        </div>
+      </fieldset>
+
       <div className="mt-4">
         <label htmlFor="ig-handoff" className="label">Quando passar para um humano (além do padrão)</label>
         <textarea

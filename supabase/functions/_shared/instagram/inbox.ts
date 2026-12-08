@@ -479,7 +479,7 @@ export async function toLead(db: Db, ownerId: string, conversationId: string, ac
 
 /** Inscreve a Página para a Meta mandar as mensagens do Instagram para o webhook. */
 export async function subscribePage(cfg: MetaConfig, pageId: string, token: string, fetchImpl?: Fetch): Promise<string | null> {
-  for (const fields of ['messages', 'feed']) {
+  for (const fields of ['messages,feed,comments', 'messages,feed', 'messages', 'feed']) {
     try {
       await graph(cfg, `${pageId}/subscribed_apps`, { subscribed_fields: fields, access_token: token }, { method: 'POST', fetchImpl });
       return fields;
@@ -488,4 +488,110 @@ export async function subscribePage(cfg: MetaConfig, pageId: string, token: stri
     }
   }
   return null;
+}
+
+// ---------- comentário com palavra-chave → mensagem no Direct (resposta privada) ----------
+// Regra da Meta: uma resposta privada por comentário, em até 7 dias, para comentários nos posts da PRÓPRIA conta.
+// Quem comentou recebe a mensagem no Direct; se responder, a conversa segue no Inbox com o BEELIE (janela de 24 h).
+
+export interface IgComment {
+  igId: string;
+  commentId: string;
+  mediaId: string | null;
+  fromId: string;
+  username: string | null;
+  text: string;
+}
+
+export interface CommentDmSettings {
+  enabled: boolean;
+  keywords: string[];
+  text: string;
+}
+
+export function parseComments(body: unknown): IgComment[] {
+  const b = body as Row;
+  if (!b || b.object !== 'instagram' || !Array.isArray(b.entry)) return [];
+  const out: IgComment[] = [];
+  for (const e of b.entry as Row[]) {
+    for (const c of (Array.isArray(e.changes) ? e.changes : []) as Row[]) {
+      if (c?.field !== 'comments' || !c.value) continue;
+      const v = c.value as Row;
+      if (!v.id || !v.from?.id || typeof v.text !== 'string') continue;
+      out.push({ igId: String(e.id), commentId: String(v.id), mediaId: v.media?.id ? String(v.media.id) : null, fromId: String(v.from.id), username: typeof v.from.username === 'string' ? v.from.username : null, text: v.text.slice(0, 2000) });
+    }
+  }
+  return out;
+}
+
+const fold = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+/** Palavra-chave encontrada no comentário (palavra inteira, sem acento/maiúscula), ou null. */
+export function matchKeyword(text: string, keywords: string[]): string | null {
+  const t = ` ${fold(text).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  for (const k of keywords) {
+    const kk = fold(k).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (kk && t.includes(` ${kk} `)) return k;
+  }
+  return null;
+}
+
+export function commentDmSettings(s: Row | null): CommentDmSettings {
+  const c = ((s?.criteria as Row | null)?.commentDm ?? {}) as Row;
+  return {
+    enabled: c.enabled === true,
+    keywords: Array.isArray(c.keywords) ? (c.keywords as unknown[]).map(String).map((x) => x.trim()).filter(Boolean).slice(0, 30) : [],
+    text: typeof c.text === 'string' ? c.text.slice(0, 900) : '',
+  };
+}
+
+export const DEFAULT_COMMENT_DM = 'Oi{nome}! Vi seu comentário e te chamei aqui pra te passar os detalhes. Me conta rapidinho: o que você procura?';
+
+export async function handleComment(db: Db, cfg: MetaConfig, ev: IgComment, deps: Pick<Deps, 'fetchImpl' | 'openToken'>, now = new Date()): Promise<'enviada' | 'ignorada' | 'falhou'> {
+  if (ev.fromId === ev.igId) return 'ignorada'; // comentário da própria conta
+  const { data: acc } = await db.from('instagram_accounts').select('id, owner_id').eq('ig_user_id', ev.igId).eq('status', 'conectado').maybeSingle();
+  if (!acc) return 'ignorada';
+  const ownerId = acc.owner_id as string;
+  const s = await settingsOf(db, ownerId);
+  if (!s?.enabled) return 'ignorada';
+  const cd = commentDmSettings(s);
+  if (!cd.enabled || !cd.keywords.length) return 'ignorada';
+  const kw = matchKeyword(ev.text, cd.keywords);
+  if (!kw) return 'ignorada';
+  // Já pediu para não receber mensagens? Não manda.
+  const { data: prev } = await db.from('instagram_conversations').select('id, classification').eq('account_id', acc.id).eq('igsid', ev.fromId).maybeSingle();
+  if (prev?.classification === 'opt_out') return 'ignorada';
+  // Trava: uma resposta privada por comentário (índice único em external_id).
+  const ext = `privada:${ev.commentId}`;
+  const message = (cd.text || DEFAULT_COMMENT_DM).replace(/\{nome\}/g, ev.username ? `, @${ev.username}` : '').trim();
+  const { data: row, error } = await db
+    .from('instagram_interactions')
+    .insert({ owner_id: ownerId, kind: 'resposta_privada', media_id: ev.mediaId, comment_id: ev.commentId, context: ev.text, suggestion: message, final_text: message, goal: `Palavra-chave: ${kw}`, status: 'aprovada', external_id: ext })
+    .select('id')
+    .single();
+  if (error || !row) return 'ignorada';
+  const pa = await pageAccess(db, acc.id, deps).catch(() => null);
+  if (!pa) {
+    await db.from('instagram_interactions').update({ status: 'falhou', failure_reason: 'Conta do Instagram desconectada.' }).eq('id', row.id);
+    return 'falhou';
+  }
+  try {
+    await graph(cfg, `${pa.pageId}/messages`, { recipient: JSON.stringify({ comment_id: ev.commentId }), message: JSON.stringify({ text: message }), access_token: pa.token }, { method: 'POST', fetchImpl: deps.fetchImpl });
+    const at = now.toISOString();
+    await db.from('instagram_interactions').update({ status: 'executada', executed_at: at }).eq('id', row.id);
+    // A conversa já aparece no Inbox; quando a pessoa responder, o BEELIE segue dali.
+    const { data: conv } = await db
+      .from('instagram_conversations')
+      .upsert({ owner_id: ownerId, account_id: acc.id, igsid: ev.fromId, username: ev.username, last_message_at: at }, { onConflict: 'account_id,igsid' })
+      .select('id')
+      .single();
+    if (conv) await db.from('instagram_messages').insert({ owner_id: ownerId, conversation_id: conv.id, direction: 'saida', body: message, status: 'enviada', auto: true, created_at: at });
+    await logOp(db, ownerId, null, 'resposta_privada', 'ok', { comentario: ev.commentId, palavra: kw });
+    return 'enviada';
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await db.from('instagram_interactions').update({ status: 'falhou', failure_reason: msg.slice(0, 300) }).eq('id', row.id);
+    await logOp(db, ownerId, null, 'resposta_privada', 'erro', { comentario: ev.commentId, erro: msg.slice(0, 300) });
+    return 'falhou';
+  }
 }

@@ -25,6 +25,10 @@ export interface IgSettings {
   minScore: number;
   autoReply: boolean;
   handoffRules: string;
+  /** Comentário com palavra-chave nos seus posts → mensagem automática no Direct. */
+  commentDm: { enabled: boolean; keywords: string[]; text: string };
+  /** Outros dados guardados em criteria (preservados ao salvar). */
+  criteria?: Record<string, unknown>;
 }
 
 export type IgConvStatus = 'aberta' | 'humano' | 'encerrada';
@@ -77,7 +81,7 @@ export interface IgStatus {
   scopes: string[];
 }
 
-export const IG_DEFAULTS: IgSettings = { enabled: false, accountId: null, mode: 'observador', personaExtra: '', dailyAiLimit: 100, minScore: 60, autoReply: false, handoffRules: '' };
+export const IG_DEFAULTS: IgSettings = { enabled: false, accountId: null, mode: 'observador', personaExtra: '', dailyAiLimit: 100, minScore: 60, autoReply: false, handoffRules: '', commentDm: { enabled: false, keywords: [], text: '' } };
 
 /** Permissões que o módulo usa e o que cada uma libera (para a tela "permissões autorizadas"). */
 export const IG_SCOPE_LABEL: Record<string, string> = {
@@ -146,7 +150,7 @@ export const instagramApi = {
   },
 
   async settings(): Promise<IgSettings> {
-    const { data, error } = await need().from('instagram_settings').select('enabled, account_id, mode, persona_extra, daily_ai_limit, min_score, auto_reply, handoff_rules').maybeSingle();
+    const { data, error } = await need().from('instagram_settings').select('enabled, account_id, mode, persona_extra, daily_ai_limit, min_score, auto_reply, handoff_rules, criteria').maybeSingle();
     if (error) throw new Error(missingTable(error.message) ? 'Falta aplicar a migration do Instagram Agent (npx supabase db push).' : error.message);
     if (!data) return { ...IG_DEFAULTS };
     return {
@@ -158,6 +162,11 @@ export const instagramApi = {
       minScore: data.min_score,
       autoReply: !!data.auto_reply,
       handoffRules: data.handoff_rules ?? '',
+      criteria: (data.criteria as Record<string, unknown> | null) ?? {},
+      commentDm: (() => {
+        const c = ((data.criteria as Record<string, unknown> | null)?.commentDm ?? {}) as { enabled?: boolean; keywords?: string[]; text?: string };
+        return { enabled: c.enabled === true, keywords: Array.isArray(c.keywords) ? c.keywords : [], text: c.text ?? '' };
+      })(),
     };
   },
 
@@ -175,6 +184,10 @@ export const instagramApi = {
           min_score: Math.max(0, Math.min(100, Math.round(s.minScore))),
           auto_reply: s.autoReply,
           handoff_rules: s.handoffRules.trim() || null,
+          criteria: {
+            ...(s.criteria ?? {}),
+            commentDm: { enabled: s.commentDm.enabled, keywords: s.commentDm.keywords.map((k) => k.trim()).filter(Boolean).slice(0, 30), text: s.commentDm.text.trim().slice(0, 900) },
+          },
         },
         { onConflict: 'owner_id' },
       );

@@ -10,7 +10,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { logRun, runTask } from '../_shared/ai/claude.ts';
 import { openToken } from '../_shared/instagram/crypto.ts';
 import { metaConfig } from '../_shared/instagram/graph.ts';
-import { ingest, parseEvents, suggest, verifyAnySignature, type Deps, type ReplyAnalysis } from '../_shared/instagram/inbox.ts';
+import { ingest, parseEvents, parseComments, handleComment, suggest, verifyAnySignature, type Deps, type ReplyAnalysis } from '../_shared/instagram/inbox.ts';
 import { handleLeadgen, parseLeadgen } from '../_shared/meta/leads.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
@@ -56,6 +56,7 @@ Deno.serve(async (req) => {
     return new Response('ok', { status: 200 });
   }
   const events = parseEvents(body);
+  const comments = parseComments(body);
   const b = body as { object?: string; entry?: { id?: string; messaging?: unknown[]; changes?: { field?: string }[] }[] };
   console.log('instagram-webhook: recebido', JSON.stringify({ object: b?.object, entries: (b?.entry ?? []).map((e) => ({ id: e.id, messaging: e.messaging?.length ?? 0, changes: (e.changes ?? []).map((c) => c.field) })), mensagens: events.length }));
   // Meta Leads: formulário de anúncio preenchido (object "page", campo "leadgen").
@@ -75,7 +76,7 @@ Deno.serve(async (req) => {
     else await lwork;
     return new Response('ok', { status: 200 });
   }
-  if (!events.length) return new Response('ok', { status: 200 });
+  if (!events.length && !comments.length) return new Response('ok', { status: 200 });
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
   const deps: Deps = {
@@ -86,6 +87,22 @@ Deno.serve(async (req) => {
     },
     logRun: (ownerId, started, status, usage) => logRun(db, ownerId, 'instagram_reply', started, status, usage),
   };
+
+  // Comentário com palavra-chave nos seus posts → mensagem no Direct (resposta privada).
+  if (comments.length) {
+    const cwork = (async () => {
+      for (const c of comments) {
+        try {
+          await handleComment(db, cfg, c, deps);
+        } catch (e) {
+          console.error('instagram-webhook: falha no comentário', (e as Error).message);
+        }
+      }
+    })();
+    if (typeof EdgeRuntime !== 'undefined' && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(cwork);
+    else await cwork;
+    if (!events.length) return new Response('ok', { status: 200 });
+  }
 
   const work = (async () => {
     const touched = new Map<string, { ownerId: string; at: number }>();

@@ -15,6 +15,7 @@ import { withDefaults } from '../_shared/ai/assistantDefaults.ts';
 import { graph, metaConfig, MetaError } from '../_shared/instagram/graph.ts';
 import { openToken } from '../_shared/instagram/crypto.ts';
 import { likeItem } from '../_shared/engagement/likes.ts';
+import { timingSafeEqual } from '../_shared/channels/metaWhatsapp.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -342,6 +343,26 @@ async function build(db: Db, owner: string) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'Método não permitido' }, 405);
+  // Agendador (cadence-runner, de manhã): prepara a fila do dia de quem usa o Engajamento, sem ninguém clicar.
+  const cron = Deno.env.get('CRON_SECRET');
+  if (cron && timingSafeEqual(req.headers.get('Authorization') ?? '', `Bearer ${cron}`)) {
+    const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const day = today();
+    const { data: owners } = await db.from('engagement_settings').select('owner_id, daily_instagram, daily_linkedin');
+    const done: Row[] = [];
+    for (const o of (owners ?? []) as Row[]) {
+      if (!Number(o.daily_instagram) && !Number(o.daily_linkedin)) continue;
+      const { count } = await db.from('engagement_queue').select('id', { count: 'exact', head: true }).eq('owner_id', o.owner_id).eq('for_date', day);
+      if (count) continue; // já preparada hoje (por alguém ou por uma rodada anterior)
+      try {
+        const r = await build(db, String(o.owner_id));
+        done.push({ owner: o.owner_id, ok: true, r });
+      } catch (err) {
+        done.push({ owner: o.owner_id, ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return json({ day, built: done.length });
+  }
   const user = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
     global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
   });
