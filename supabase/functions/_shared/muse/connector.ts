@@ -24,7 +24,9 @@ export const TOOLS = [
     title: 'Cadastrar prospects no OxySDR',
     description:
       `Cadastra até ${MAX_PROSPECTS} empresas como leads novos no OxySDR (origem "Muse"). Se a empresa já existir ` +
-      '(mesmo @instagram, site, telefone ou nome), não duplica: devolve o lead que já existe e a etapa dele.',
+      '(mesmo @instagram, site, telefone ou nome), não duplica: devolve o lead que já existe e a etapa dele, e completa só os ' +
+      'campos que estiverem vazios (segmento, cidade, UF, site, Instagram, telefone, contato). Nunca sobrescreve dado preenchido. ' +
+      'Para completar leads já cadastrados, reenvie com os mesmos nomes e os dados novos.',
     inputSchema: {
       type: 'object',
       properties: {

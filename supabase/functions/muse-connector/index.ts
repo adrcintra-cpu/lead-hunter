@@ -149,7 +149,7 @@ async function findCompany(db: Db, ownerId: string, p: Prospect): Promise<{ comp
   if (!ors.length) return null;
   const { data } = await db
     .from('companies')
-    .select('id, legal_name, trade_name, city, instagram, website, phone, whatsapp')
+    .select('id, legal_name, trade_name, city, state, segment, instagram, website, phone, whatsapp, field_provenance')
     .eq('owner_id', ownerId)
     .or(ors.join(','))
     .limit(80);
@@ -162,7 +162,7 @@ async function findCompany(db: Db, ownerId: string, p: Prospect): Promise<{ comp
   if (word) {
     const { data: more } = await db
       .from('companies')
-      .select('id, legal_name, trade_name, city, instagram, website, phone, whatsapp')
+      .select('id, legal_name, trade_name, city, state, segment, instagram, website, phone, whatsapp, field_provenance')
       .eq('owner_id', ownerId)
       .or(`legal_name.ilike.${q_(`%${like(word)}%`)},trade_name.ilike.${q_(`%${like(word)}%`)}`)
       .limit(80);
@@ -178,6 +178,37 @@ async function activity(db: Db, ownerId: string, leadId: string, type: string, d
   await db.from('lead_activities').insert({ owner_id: ownerId, lead_id: leadId, type, description, payload: { via: 'muse', ...payload }, actor_id: null });
 }
 
+const blank = (v: unknown) => v === null || v === undefined || String(v).trim() === '' || /^a identificar$/i.test(String(v).trim());
+
+/** Completa só campos vazios da empresa/lead já existente. Nunca sobrescreve o que já está preenchido. */
+async function fillEmpty(db: Db, ownerId: string, c: Row, lead: Row, p: Prospect): Promise<string[]> {
+  const patch: Row = {};
+  const prov: Row = { ...(c.field_provenance ?? {}) };
+  const done: string[] = [];
+  const put = (col: string, val: string | undefined, label: string, provKey: string) => {
+    if (!val || !blank(c[col])) return;
+    patch[col] = val;
+    prov[provKey] = 'muse';
+    done.push(label);
+  };
+  put('segment', p.segmento, 'segmento', 'segment');
+  put('city', p.cidade, 'cidade', 'city');
+  put('state', p.uf, 'UF', 'state');
+  put('website', p.site && `https://${p.site}`, 'site', 'website');
+  put('instagram', p.instagram && `@${p.instagram}`, 'Instagram', 'instagram');
+  if (p.telefone && blank(c.phone) && blank(c.whatsapp)) put('phone', p.telefone, 'telefone', 'phone');
+  if (Object.keys(patch).length) {
+    patch.field_provenance = prov;
+    const { error } = await db.from('companies').update(patch).eq('owner_id', ownerId).eq('id', c.id);
+    if (error) return [];
+  }
+  if (p.contato && blank(lead.contact_name)) {
+    const { error } = await db.from('leads').update({ contact_name: p.contato }).eq('owner_id', ownerId).eq('id', lead.id);
+    if (!error) done.push('contato');
+  }
+  return done;
+}
+
 async function cadastrar(ctx: Ctx, args: Row): Promise<ToolOut> {
   const { db, ownerId } = ctx;
   const { ok, rejected } = cleanProspects(args.prospects);
@@ -185,10 +216,12 @@ async function cadastrar(ctx: Ctx, args: Row): Promise<ToolOut> {
   for (const p of ok) {
     const hit = await findCompany(db, ownerId, p);
     if (hit) {
-      const { data: lead } = await db.from('leads').select('id, stage, tags').eq('owner_id', ownerId).eq('company_id', hit.company.id).maybeSingle();
+      const { data: lead } = await db.from('leads').select('id, stage, tags, contact_name').eq('owner_id', ownerId).eq('company_id', hit.company.id).maybeSingle();
       if (lead) {
-        await activity(db, ownerId, lead.id, 'note_added', `Muse indicou esta empresa de novo${p.motivo ? `: ${p.motivo}` : '.'}`, { motivo: p.motivo ?? null });
-        results.push({ nome: p.nome, status: 'ja_existia', lead_id: lead.id, etapa: lead.stage, por: hit.by });
+        const filled = await fillEmpty(db, ownerId, hit.company, lead, p);
+        const what = filled.length ? ` Completou: ${filled.join(', ')}.` : '';
+        await activity(db, ownerId, lead.id, 'note_added', `Muse indicou esta empresa de novo${p.motivo ? `: ${p.motivo}` : '.'}${what}`, { motivo: p.motivo ?? null, completou: filled });
+        results.push({ nome: p.nome, status: 'ja_existia', lead_id: lead.id, etapa: lead.stage, por: hit.by, completou: filled });
         continue;
       }
     }
@@ -251,14 +284,16 @@ async function cadastrar(ctx: Ctx, args: Row): Promise<ToolOut> {
   for (const r of rejected) results.push({ indice: r.index, status: 'recusado', motivo: r.reason });
 
   const n = (s: string) => results.filter((r) => r.status === s).length;
-  const counts = { novos: n('novo'), ja_existiam: n('ja_existia'), recusados: n('recusado'), erros: n('erro') };
+  const completados = results.filter((r) => r.completou?.length).length;
+  const counts = { novos: n('novo'), ja_existiam: n('ja_existia'), completados, recusados: n('recusado'), erros: n('erro') };
   const text =
     `${counts.novos} novo(s) no OxySDR, ${counts.ja_existiam} já existia(m)` +
+    (completados ? ` (${completados} com dados completados)` : '') +
     (counts.recusados ? `, ${counts.recusados} recusado(s)` : '') +
     (counts.erros ? `, ${counts.erros} com erro` : '') +
     '.\n' +
-    results.map((r) => `- ${r.nome ?? `#${r.indice}`}: ${r.status}${r.etapa ? ` (etapa ${r.etapa})` : ''}${r.motivo ? ` — ${r.motivo}` : ''}`).join('\n');
-  return { data: { ...counts, resultados: results }, text, summary: `${counts.novos} novos, ${counts.ja_existiam} existentes, ${counts.recusados + counts.erros} não entraram` };
+    results.map((r) => `- ${r.nome ?? `#${r.indice}`}: ${r.status}${r.etapa ? ` (etapa ${r.etapa})` : ''}${r.completou?.length ? ` — completou ${r.completou.join(', ')}` : ''}${r.motivo ? ` — ${r.motivo}` : ''}`).join('\n');
+  return { data: { ...counts, resultados: results }, text, summary: `${counts.novos} novos, ${counts.ja_existiam} existentes (${completados} completados), ${counts.recusados + counts.erros} não entraram` };
 }
 
 // ---------- consultar_leads ----------
