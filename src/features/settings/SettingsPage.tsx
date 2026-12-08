@@ -8,6 +8,7 @@ import { ConfirmDialog, Modal, PageHeader, Spinner, cx } from '@/components/ui';
 import { CityListInput } from '@/features/search/CityInput';
 import { WhatsAppConnectionCard } from './WhatsAppConnectionCard';
 import { AssistantCard } from './AssistantCard';
+import { MuseConnectorCard } from './MuseConnectorCard';
 import { ROLE_LABEL, TeamCard } from './TeamCard';
 import { useWhatsAppConnection } from '@/services/whatsapp/useWhatsAppConnection';
 import { whatsappQrAvailable } from '@/lib/whatsappClient';
@@ -114,6 +115,8 @@ export function SettingsPage() {
       <WhatsAppConnectionCard />
 
       <AssistantCard />
+
+      {dataMode === 'supabase' && <MuseConnectorCard />}
 
       <SendingSettings />
 
