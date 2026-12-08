@@ -295,6 +295,12 @@ Deno.serve(async (req) => {
   if (body.action === 'acesso') {
     if (!SITE) return json({ error: 'SITE_URL não configurado' }, 500);
     const para = typeof body.para === 'string' && body.para.startsWith('/') && !body.para.startsWith('//') ? body.para : '/';
+    // Quem saiu da equipe fica bloqueado: não gera acesso.
+    // Quem foi liberado e ainda não aceitou o convite por e-mail entra pelo login único (o e-mail é confirmado aqui).
+    // deno-lint-ignore no-explicit-any
+    const u = user as any;
+    if (u.banned_until && new Date(u.banned_until).getTime() > Date.now()) return json({ access: false });
+    if (!u.email_confirmed_at) await admin.auth.admin.updateUserById(user.id, { email_confirm: true }).catch(() => undefined);
     const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email, options: { redirectTo: SITE + para } });
     if (error || !data?.properties?.action_link) return json({ error: error?.message ?? 'Não foi possível gerar o acesso' }, 500);
     return json({ access: true, url: data.properties.action_link });
