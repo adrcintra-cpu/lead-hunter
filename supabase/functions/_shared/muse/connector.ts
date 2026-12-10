@@ -61,7 +61,7 @@ export const TOOLS = [
   {
     name: 'consultar_leads',
     title: 'Consultar leads',
-    description: 'Lista leads do OxySDR com etapa, Instagram e LinkedIn. Não devolve telefones, e-mails nem conversas.',
+    description: 'Lista leads do OxySDR com etapa, Instagram, LinkedIn e próximo passo (com data). Busca por nome, razão social, @instagram ou contato. Não devolve telefones, e-mails nem conversas.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -76,7 +76,7 @@ export const TOOLS = [
   {
     name: 'fila_engajamento_hoje',
     title: 'Fila de engajamento de hoje',
-    description: 'Comentários, convites e mensagens sugeridos para hoje no Instagram e no LinkedIn, com id, perfil, post e texto sugerido (Sugestão de IA, pode ajustar). Depois de agir, informe com registrar_engajamento.',
+    description: 'Comentários, convites e mensagens sugeridos para hoje no Instagram e no LinkedIn (com id, perfil, post e texto sugerido, pode ajustar) e os próximos passos de leads que vencem hoje ou estão atrasados. Depois de agir, informe com registrar_engajamento.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -208,6 +208,48 @@ export const TOOLS = [
         virar_lead: { type: 'boolean' },
       },
       required: ['conversa_id'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'atualizar_lead',
+    title: 'Atualizar lead',
+    description:
+      'Atualiza um lead que já existe, SOBRESCREVENDO só os campos enviados (diferente de cadastrar_prospects, que só completa campos vazios). ' +
+      'empresa muda o nome exibido (nome fantasia); a razão social cadastrada continua para busca. Para fechar venda, use etapa "cliente". Devolve o lead atualizado.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lead_id: { type: 'string' },
+        empresa: { type: 'string', description: 'Nome da empresa (nome fantasia exibido)' },
+        segmento: { type: 'string' },
+        cidade: { type: 'string' },
+        uf: { type: 'string', description: 'Sigla do estado, ex.: SP' },
+        site: { type: 'string' },
+        telefone: { type: 'string' },
+        contato: { type: 'string', description: 'Nome da pessoa de contato' },
+        etapa: { type: 'string', enum: STAGES },
+        motivo: { type: 'string', description: 'Por que está atualizando (fica no histórico do lead)' },
+      },
+      required: ['lead_id'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'definir_proximo_passo',
+    title: 'Definir próximo passo do lead',
+    description:
+      'Define (ou substitui) o próximo passo do lead e a data. Aparece em consultar_leads e, no dia (ou se vencido), em fila_engajamento_hoje.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lead_id: { type: 'string' },
+        proximo_passo: { type: 'string', description: 'Texto curto do que fazer' },
+        data_proximo_passo: { type: 'string', description: 'Data ISO, ex.: 2027-02-04' },
+        observacao: { type: 'string' },
+        responsavel: { type: 'string', description: 'Quem faz (nome)' },
+      },
+      required: ['lead_id', 'proximo_passo', 'data_proximo_passo'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },

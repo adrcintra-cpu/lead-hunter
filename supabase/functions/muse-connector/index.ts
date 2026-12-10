@@ -13,7 +13,7 @@ import { openToken } from '../_shared/instagram/crypto.ts';
 import { metaConfig } from '../_shared/instagram/graph.ts';
 import { sendText, setHuman, toLead, windowOpen } from '../_shared/instagram/inbox.ts';
 import {
-  cleanProspects, igHandle, INSTRUCTIONS, liUrl, looksLikeKey, MUSE_ORIGIN, MUSE_TAG, museDedupeKey, newKey, phoneKey, PROTOCOLS,
+  cleanProspects, igHandle, INSTRUCTIONS, liUrl, siteDomain, looksLikeKey, MUSE_ORIGIN, MUSE_TAG, museDedupeKey, newKey, phoneKey, PROTOCOLS,
   rpcError, rpcResult, sameCompany, SERVER_INFO, sha256Hex, toolText, TOOLS, type Prospect, type Row,
 } from '../_shared/muse/connector.ts';
 
@@ -138,6 +138,8 @@ async function callTool(ctx: Ctx, name: string, args: Row): Promise<ToolOut | nu
   if (name === 'registrar_resposta') return registrarResposta(ctx, args);
   if (name === 'registrar_evento_social') return registrarEvento(ctx, args);
   if (name === 'instagram_conversas') return igConversas(ctx, args);
+  if (name === 'atualizar_lead') return atualizarLead(ctx, args);
+  if (name === 'definir_proximo_passo') return definirProximoPasso(ctx, args);
   if (name === 'instagram_responder') return igResponder(ctx, args);
   if (name === 'instagram_classificar') return igClassificar(ctx, args);
   return null;
@@ -315,14 +317,28 @@ async function consultar(ctx: Ctx, args: Row): Promise<ToolOut> {
   const limite = Math.min(50, Math.max(1, Number(args.limite) || 20));
   let q = ctx.db
     .from('leads')
-    .select('id, stage, current_score, score_tier, origin, tags, last_activity_at, created_at, contact_name, companies!inner(legal_name, trade_name, city, state, segment, instagram, linkedin, website)')
+    .select('id, stage, current_score, score_tier, origin, tags, last_activity_at, created_at, contact_name, next_action, next_action_at, companies!inner(legal_name, trade_name, city, state, segment, instagram, linkedin, website)')
     .eq('owner_id', ctx.ownerId)
     .order('last_activity_at', { ascending: false })
     .limit(limite);
-  if ((args.origem ?? 'muse') !== 'todas') q = q.eq('origin', MUSE_ORIGIN);
+  if ((args.origem ?? (typeof args.busca === 'string' && args.busca.trim() ? 'todas' : 'muse')) !== 'todas') q = q.eq('origin', MUSE_ORIGIN);
   if (typeof args.etapa === 'string' && args.etapa) q = q.eq('stage', args.etapa);
   const busca = typeof args.busca === 'string' ? like(args.busca).slice(0, 60) : '';
-  if (busca) q = q.or(`legal_name.ilike.${q_(`%${busca}%`)},trade_name.ilike.${q_(`%${busca}%`)},instagram.ilike.${q_(`%${busca}%`)}`, { referencedTable: 'companies' });
+  if (busca) {
+    // Busca também pelo nome do contato (o lead pode ser conhecido pelo nome da pessoa).
+    const { data: byContact } = await ctx.db.from('leads').select('id').eq('owner_id', ctx.ownerId).ilike('contact_name', `%${busca}%`).limit(50);
+    const { data: byCompany } = await ctx.db
+      .from('companies')
+      .select('id')
+      .eq('owner_id', ctx.ownerId)
+      .or(`legal_name.ilike.${q_(`%${busca}%`)},trade_name.ilike.${q_(`%${busca}%`)},instagram.ilike.${q_(`%${busca}%`)}`)
+      .limit(200);
+    const leadIds = (byContact ?? []).map((r: Row) => r.id);
+    const compIds = (byCompany ?? []).map((r: Row) => r.id);
+    if (!leadIds.length && !compIds.length) return { data: { total: 0, leads: [] }, text: 'Nenhum lead encontrado com esses filtros.', summary: '0 leads' };
+    const parts = [leadIds.length ? `id.in.(${leadIds.join(',')})` : '', compIds.length ? `company_id.in.(${compIds.join(',')})` : ''].filter(Boolean);
+    q = q.or(parts.join(','));
+  }
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   const leads = (data ?? []).map((l: Row) => ({
@@ -336,9 +352,12 @@ async function consultar(ctx: Ctx, args: Row): Promise<ToolOut> {
     etapa: l.stage,
     origem: l.origin,
     ultima_atividade: l.last_activity_at,
+    contato: l.contact_name ?? null,
+    proximo_passo: l.next_action ?? null,
+    data_proximo_passo: l.next_action_at ? String(l.next_action_at).slice(0, 10) : null,
   }));
   const text = leads.length
-    ? leads.map((l: Row) => `- ${l.empresa} (${l.cidade || 'cidade?'}): etapa ${l.etapa}`).join('\n')
+    ? leads.map((l: Row) => `- ${l.empresa} (${l.cidade || 'cidade?'}): etapa ${l.etapa}${l.proximo_passo ? ` · próximo passo: ${l.proximo_passo} (${l.data_proximo_passo})` : ''}`).join('\n')
     : 'Nenhum lead encontrado com esses filtros.';
   return { data: { total: leads.length, leads }, text, summary: `${leads.length} leads` };
 }
@@ -373,7 +392,36 @@ async function fila(ctx: Ctx): Promise<ToolOut> {
     ? `${pend} pendente(s), ${items.length - pend} resolvida(s) hoje. Os textos são sugestões de IA; a equipe envia manualmente.\n` +
       items.filter((i: Row) => i.status === 'sugerida').map((i: Row) => `- ${i.canal} · ${i.tipo} · ${i.quem}`).join('\n')
     : 'A fila de hoje ainda não foi montada (ela é preparada às 7h).';
-  return { data: { data: todaySP(), pendentes: pend, itens: items }, text, summary: `${items.length} itens, ${pend} pendentes` };
+  // Próximos passos de leads que vencem hoje ou estão atrasados (planejados com definir_proximo_passo).
+  const fimDoDia = new Date(`${todaySP()}T23:59:59-03:00`).toISOString();
+  const { data: passos } = await ctx.db
+    .from('leads')
+    .select('id, next_action, next_action_at, stage, contact_name, companies(legal_name, trade_name, instagram, linkedin)')
+    .eq('owner_id', ctx.ownerId)
+    .not('next_action', 'is', null)
+    .lte('next_action_at', fimDoDia)
+    .not('stage', 'in', '(cliente,nao_interessado,descartado)')
+    .order('next_action_at', { ascending: true })
+    .limit(50);
+  const proximos = (passos ?? []).map((l: Row) => ({
+    lead_id: l.id,
+    empresa: l.companies?.trade_name || l.companies?.legal_name,
+    contato: l.contact_name ?? null,
+    instagram: l.companies?.instagram ?? null,
+    linkedin: l.companies?.linkedin ?? null,
+    etapa: l.stage,
+    proximo_passo: l.next_action,
+    data_proximo_passo: String(l.next_action_at).slice(0, 10),
+    atrasado: String(l.next_action_at).slice(0, 10) < todaySP(),
+  }));
+  const textoPassos = proximos.length
+    ? `\nPróximos passos para hoje (${proximos.length}):\n` + proximos.map((p: Row) => `- ${p.empresa}: ${p.proximo_passo} (${p.data_proximo_passo}${p.atrasado ? ', atrasado' : ''})`).join('\n')
+    : '';
+  return {
+    data: { data: todaySP(), pendentes: pend, itens: items, proximos_passos: proximos },
+    text: text + textoPassos,
+    summary: `${items.length} itens, ${pend} pendentes, ${proximos.length} próximos passos`,
+  };
 }
 
 // ---------- resultados_semana ----------
@@ -769,4 +817,123 @@ async function igClassificar(ctx: Ctx, args: Row): Promise<ToolOut> {
     if (await setHuman(ctx.db, ctx.ownerId, id, true, null)) feito.push('passada para a equipe (tarefa criada)');
   }
   return { data: { ok: true, feito, lead_id: leadId }, text: feito.length ? `Feito: ${feito.join(', ')}.` : 'Nada mudou.', summary: feito.join(', ') || 'sem mudança' };
+}
+
+
+// ---------- atualizar_lead / definir_proximo_passo ----------
+
+const STAGES_OK = ['novo', 'qualificado', 'em_cadencia', 'contato_preparado', 'contatado', 'respondeu', 'interessado', 'reuniao', 'proposta', 'cliente', 'nao_interessado', 'sem_resposta', 'descartado'];
+
+async function leadCompleto(ctx: Ctx, id: string): Promise<Row | null> {
+  const { data } = await ctx.db
+    .from('leads')
+    .select('id, stage, origin, tags, contact_name, next_action, next_action_at, last_activity_at, created_at, companies(id, legal_name, trade_name, segment, city, state, website, phone, instagram, linkedin)')
+    .eq('owner_id', ctx.ownerId)
+    .eq('id', id)
+    .maybeSingle();
+  if (!data) return null;
+  const c = (data.companies ?? {}) as Row;
+  return {
+    lead_id: data.id,
+    empresa: c.trade_name || c.legal_name,
+    razao_social: c.legal_name ?? null,
+    segmento: c.segment ?? null,
+    cidade: c.city ?? null,
+    uf: c.state?.trim() || null,
+    site: c.website ?? null,
+    telefone: c.phone ?? null,
+    instagram: c.instagram ?? null,
+    linkedin: c.linkedin ?? null,
+    contato: data.contact_name ?? null,
+    etapa: data.stage,
+    origem: data.origin,
+    proximo_passo: data.next_action ?? null,
+    data_proximo_passo: data.next_action_at ? String(data.next_action_at).slice(0, 10) : null,
+    ultima_atividade: data.last_activity_at,
+    criado_em: data.created_at,
+  };
+}
+
+async function atualizarLead(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const id = uuid(args.lead_id);
+  if (!id) throw new Error('Informe um lead_id válido.');
+  const { data: lead } = await ctx.db.from('leads').select('id, company_id, stage').eq('owner_id', ctx.ownerId).eq('id', id).maybeSingle();
+  if (!lead) throw new Error('Lead não encontrado no OxySDR.');
+  const t = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  const comp: Row = {};
+  const prov: string[] = [];
+  const mudou: string[] = [];
+  if (t(args.empresa, 160)) { comp.trade_name = t(args.empresa, 160); prov.push('tradeName'); mudou.push('empresa'); }
+  if (t(args.segmento, 80)) { comp.segment = t(args.segmento, 80); prov.push('segment'); mudou.push('segmento'); }
+  if (t(args.cidade, 80)) { comp.city = t(args.cidade, 80); prov.push('city'); mudou.push('cidade'); }
+  if (args.uf !== undefined) {
+    const uf = String(args.uf ?? '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(uf)) throw new Error('uf deve ser a sigla do estado, ex.: SP.');
+    comp.state = uf; prov.push('state'); mudou.push('uf');
+  }
+  if (t(args.site, 300)) {
+    const d = siteDomain(t(args.site, 300));
+    if (!d) throw new Error('site inválido.');
+    comp.website = `https://${d}`; prov.push('website'); mudou.push('site');
+  }
+  if (t(args.telefone, 40)) { comp.phone = t(args.telefone, 40); prov.push('phone'); mudou.push('telefone'); }
+  const leadPatch: Row = {};
+  if (t(args.contato, 80)) { leadPatch.contact_name = t(args.contato, 80); mudou.push('contato'); }
+  if (args.etapa !== undefined) {
+    if (!STAGES_OK.includes(String(args.etapa))) throw new Error(`etapa inválida. Use: ${STAGES_OK.join(', ')}.`);
+    if (args.etapa !== lead.stage) { leadPatch.stage = args.etapa; mudou.push('etapa'); }
+  }
+  if (!mudou.length && !t(args.motivo)) throw new Error('Nada para atualizar: envie pelo menos um campo.');
+  if (Object.keys(comp).length) {
+    const { data: cur } = await ctx.db.from('companies').select('field_provenance').eq('id', lead.company_id).maybeSingle();
+    comp.field_provenance = { ...((cur?.field_provenance as Row) ?? {}), ...Object.fromEntries(prov.map((k) => [k, 'muse'])) };
+    const { error } = await ctx.db.from('companies').update(comp).eq('owner_id', ctx.ownerId).eq('id', lead.company_id);
+    if (error) throw new Error(error.message);
+  }
+  if (Object.keys(leadPatch).length) {
+    // A mudança de etapa grava a própria atividade (trigger do banco), como no resto do OxySDR.
+    const { error } = await ctx.db.from('leads').update(leadPatch).eq('owner_id', ctx.ownerId).eq('id', id);
+    if (error) throw new Error(error.message);
+  }
+  const motivo = t(args.motivo, 600);
+  if (mudou.length || motivo) {
+    await activity(ctx.db, ctx.ownerId, id, 'lead_updated', `Atualizado pelo Muse${mudou.length ? ` (${mudou.join(', ')})` : ''}${motivo ? `: ${motivo}` : '.'}`, { campos: mudou, motivo: motivo ?? null });
+  }
+  const out = await leadCompleto(ctx, id);
+  return {
+    data: { lead: out, campos_atualizados: mudou },
+    text: `Lead atualizado${mudou.length ? ` (${mudou.join(', ')})` : ''}: ${out?.empresa} · ${out?.segmento ?? '—'} · ${out?.cidade ?? '—'}/${out?.uf ?? '—'} · etapa ${out?.etapa}.`,
+    summary: `lead atualizado: ${mudou.join(', ') || 'só motivo'}`,
+  };
+}
+
+async function definirProximoPasso(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const id = uuid(args.lead_id);
+  const passo = typeof args.proximo_passo === 'string' ? args.proximo_passo.trim().slice(0, 300) : '';
+  const data = typeof args.data_proximo_passo === 'string' ? args.data_proximo_passo.trim() : '';
+  if (!id || !passo) throw new Error('Informe lead_id e proximo_passo.');
+  const m = data.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (!m || Number.isNaN(Date.parse(m[1]))) throw new Error('data_proximo_passo deve ser uma data ISO, ex.: 2027-02-04.');
+  const { data: lead } = await ctx.db.from('leads').select('id').eq('owner_id', ctx.ownerId).eq('id', id).maybeSingle();
+  if (!lead) throw new Error('Lead não encontrado no OxySDR.');
+  // Meio-dia em São Paulo: a data não "pula" de dia por fuso.
+  const at = new Date(`${m[1]}T12:00:00-03:00`).toISOString();
+  const { error } = await ctx.db.from('leads').update({ next_action: passo, next_action_at: at }).eq('owner_id', ctx.ownerId).eq('id', id);
+  if (error) throw new Error(error.message);
+  const resp = typeof args.responsavel === 'string' && args.responsavel.trim() ? args.responsavel.trim().slice(0, 80) : null;
+  const obs = typeof args.observacao === 'string' && args.observacao.trim() ? args.observacao.trim().slice(0, 600) : null;
+  await activity(
+    ctx.db,
+    ctx.ownerId,
+    id,
+    'note_added',
+    `Próximo passo (Muse): ${passo} — ${m[1].split('-').reverse().join('/')}${resp ? ` · responsável: ${resp}` : ''}${obs ? ` · ${obs}` : ''}`,
+    { proximo_passo: passo, data: m[1], responsavel: resp, observacao: obs },
+  );
+  const out = await leadCompleto(ctx, id);
+  return {
+    data: { lead: out, responsavel: resp, observacao: obs },
+    text: `Próximo passo definido para ${out?.empresa}: ${passo} em ${m[1]}.`,
+    summary: `próximo passo ${m[1]}`,
+  };
 }
