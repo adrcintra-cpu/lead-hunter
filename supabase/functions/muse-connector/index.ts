@@ -391,7 +391,7 @@ async function fila(ctx: Ctx): Promise<ToolOut> {
   const text = items.length
     ? `${pend} pendente(s), ${items.length - pend} resolvida(s) hoje. Os textos são sugestões de IA; a equipe envia manualmente.\n` +
       items.filter((i: Row) => i.status === 'sugerida').map((i: Row) => `- ${i.canal} · ${i.tipo} · ${i.quem}`).join('\n')
-    : 'A fila de hoje ainda não foi montada (ela é preparada às 7h).';
+    : 'Nenhum item de engajamento sugerido para hoje.';
   // Próximos passos de leads que vencem hoje ou estão atrasados (planejados com definir_proximo_passo).
   const fimDoDia = new Date(`${todaySP()}T23:59:59-03:00`).toISOString();
   const { data: passos } = await ctx.db
@@ -400,6 +400,7 @@ async function fila(ctx: Ctx): Promise<ToolOut> {
     .eq('owner_id', ctx.ownerId)
     .not('next_action', 'is', null)
     .lte('next_action_at', fimDoDia)
+    .gte('next_action_at', new Date(Date.now() - 14 * 86400_000).toISOString()) // atrasados há até 14 dias; mais antigos ficam em consultar_leads
     .not('stage', 'in', '(cliente,nao_interessado,descartado)')
     .order('next_action_at', { ascending: true })
     .limit(50);
