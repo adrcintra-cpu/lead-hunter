@@ -27,6 +27,8 @@ export interface IgSettings {
   handoffRules: string;
   /** Comentário com palavra-chave nos seus posts → mensagem automática no Direct. */
   commentDm: { enabled: boolean; keywords: string[]; text: string };
+  /** O Muse cuida das conversas do Direct (o BEELIE para de sugerir e responder). */
+  museHandles: boolean;
   /** Outros dados guardados em criteria (preservados ao salvar). */
   criteria?: Record<string, unknown>;
 }
@@ -81,7 +83,7 @@ export interface IgStatus {
   scopes: string[];
 }
 
-export const IG_DEFAULTS: IgSettings = { enabled: false, accountId: null, mode: 'observador', personaExtra: '', dailyAiLimit: 100, minScore: 60, autoReply: false, handoffRules: '', commentDm: { enabled: false, keywords: [], text: '' } };
+export const IG_DEFAULTS: IgSettings = { enabled: false, accountId: null, mode: 'observador', personaExtra: '', dailyAiLimit: 100, minScore: 60, autoReply: false, handoffRules: '', commentDm: { enabled: false, keywords: [], text: '' }, museHandles: false };
 
 /** Permissões que o módulo usa e o que cada uma libera (para a tela "permissões autorizadas"). */
 export const IG_SCOPE_LABEL: Record<string, string> = {
@@ -163,6 +165,7 @@ export const instagramApi = {
       autoReply: !!data.auto_reply,
       handoffRules: data.handoff_rules ?? '',
       criteria: (data.criteria as Record<string, unknown> | null) ?? {},
+      museHandles: (data.criteria as Record<string, unknown> | null)?.museHandles === true,
       commentDm: (() => {
         const c = ((data.criteria as Record<string, unknown> | null)?.commentDm ?? {}) as { enabled?: boolean; keywords?: string[]; text?: string };
         return { enabled: c.enabled === true, keywords: Array.isArray(c.keywords) ? c.keywords : [], text: c.text ?? '' };
@@ -186,6 +189,7 @@ export const instagramApi = {
           handoff_rules: s.handoffRules.trim() || null,
           criteria: {
             ...(s.criteria ?? {}),
+            museHandles: s.museHandles,
             commentDm: { enabled: s.commentDm.enabled, keywords: s.commentDm.keywords.map((k) => k.trim()).filter(Boolean).slice(0, 30), text: s.commentDm.text.trim().slice(0, 900) },
           },
         },

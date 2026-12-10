@@ -9,6 +9,9 @@
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { handleInbound } from '../_shared/automation/engine.ts';
+import { openToken } from '../_shared/instagram/crypto.ts';
+import { metaConfig } from '../_shared/instagram/graph.ts';
+import { sendText, setHuman, toLead, windowOpen } from '../_shared/instagram/inbox.ts';
 import {
   cleanProspects, igHandle, INSTRUCTIONS, liUrl, looksLikeKey, MUSE_ORIGIN, MUSE_TAG, museDedupeKey, newKey, phoneKey, PROTOCOLS,
   rpcError, rpcResult, sameCompany, SERVER_INFO, sha256Hex, toolText, TOOLS, type Prospect, type Row,
@@ -134,6 +137,9 @@ async function callTool(ctx: Ctx, name: string, args: Row): Promise<ToolOut | nu
   if (name === 'registrar_engajamento') return registrarEngajamento(ctx, args);
   if (name === 'registrar_resposta') return registrarResposta(ctx, args);
   if (name === 'registrar_evento_social') return registrarEvento(ctx, args);
+  if (name === 'instagram_conversas') return igConversas(ctx, args);
+  if (name === 'instagram_responder') return igResponder(ctx, args);
+  if (name === 'instagram_classificar') return igClassificar(ctx, args);
   return null;
 }
 
@@ -673,4 +679,94 @@ async function novoEngajamento(ctx: Ctx, it: Row, status: string, valid: Set<str
     await ctx.db.from('leads').update({ last_contact_at: now }).eq('owner_id', ctx.ownerId).eq('id', lead.id);
   }
   return { id: data.id, ok: true, status, lead_id: lead?.id ?? null };
+}
+
+
+// ---------- Direct do Instagram oficial (Instagram Agent) ----------
+
+async function museHandles(ctx: Ctx): Promise<boolean> {
+  const { data } = await ctx.db.from('instagram_settings').select('enabled, criteria').eq('owner_id', ctx.ownerId).maybeSingle();
+  return !!data?.enabled && (data.criteria as Row | null)?.museHandles === true;
+}
+const NOT_ON = 'O atendimento do Direct pelo Muse está desligado. Ligue em OxySDR → Instagram Agent → Configurações → "O Muse cuida das conversas".';
+const uuid = (v: unknown) => (typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v) ? v : '');
+
+async function igConversas(ctx: Ctx, args: Row): Promise<ToolOut> {
+  if (!(await museHandles(ctx))) throw new Error(NOT_ON);
+  const limite = Math.min(30, Math.max(1, Number(args.limite) || 15));
+  const { data: convs, error } = await ctx.db
+    .from('instagram_conversations')
+    .select('id, username, name, status, classification, summary, lead_id, last_inbound_at, last_message_at')
+    .eq('owner_id', ctx.ownerId)
+    .eq('status', 'aberta')
+    .or('classification.is.null,classification.neq.opt_out')
+    .order('last_message_at', { ascending: false })
+    .limit(60);
+  if (error) throw new Error(error.message);
+  const out: Row[] = [];
+  for (const c of convs ?? []) {
+    if (out.length >= limite) break;
+    const { data: msgs } = await ctx.db
+      .from('instagram_messages')
+      .select('direction, body, status, created_at')
+      .eq('conversation_id', c.id)
+      .in('status', ['recebida', 'enviada'])
+      .order('created_at', { ascending: false })
+      .limit(15);
+    const list = (msgs ?? []).reverse();
+    const last = list[list.length - 1];
+    const pendente = !!last && last.direction === 'entrada';
+    if (args.so_pendentes !== false && !pendente) continue;
+    out.push({
+      conversa_id: c.id,
+      perfil: c.username ? `@${c.username}` : null,
+      nome: c.name,
+      classificacao: c.classification,
+      resumo: c.summary,
+      lead_id: c.lead_id,
+      janela_24h_aberta: windowOpen(c.last_inbound_at),
+      mensagens: list.map((m: Row) => ({ de: m.direction === 'entrada' ? 'pessoa' : 'oxycom', texto: (m.body ?? '').slice(0, 1500), em: m.created_at })),
+    });
+  }
+  const text = out.length
+    ? out.map((c) => `- ${c.perfil ?? c.nome ?? c.conversa_id}${c.janela_24h_aberta ? '' : ' (janela fechada)'}: "${(c.mensagens.at(-1)?.texto ?? '').slice(0, 120)}"`).join('\n')
+    : 'Nenhuma conversa esperando resposta.';
+  return { data: { total: out.length, conversas: out }, text, summary: `${out.length} conversas` };
+}
+
+async function igResponder(ctx: Ctx, args: Row): Promise<ToolOut> {
+  if (!(await museHandles(ctx))) throw new Error(NOT_ON);
+  const id = uuid(args.conversa_id);
+  const texto = typeof args.texto === 'string' ? args.texto : '';
+  if (!id || !texto.trim()) throw new Error('Informe conversa_id e texto.');
+  const cfg = metaConfig();
+  if (!cfg) throw new Error('A integração com a Meta não está configurada no OxySDR.');
+  const r = await sendText(ctx.db, cfg, ctx.ownerId, id, texto, null, { auto: true }, { openToken: (x: string) => openToken(x) });
+  if (!r.ok) throw new Error(r.error);
+  return { data: { enviada: true, mensagem_id: r.messageId }, text: 'Resposta enviada no Direct.', summary: 'resposta no Direct' };
+}
+
+async function igClassificar(ctx: Ctx, args: Row): Promise<ToolOut> {
+  if (!(await museHandles(ctx))) throw new Error(NOT_ON);
+  const id = uuid(args.conversa_id);
+  if (!id) throw new Error('Informe conversa_id.');
+  const CLS = ['interessado', 'reuniao', 'duvida', 'suporte', 'nao_interessado', 'opt_out', 'outro'];
+  const patch: Row = {};
+  if (CLS.includes(String(args.classificacao))) patch.classification = args.classificacao;
+  if (typeof args.resumo === 'string' && args.resumo.trim()) patch.summary = args.resumo.trim().slice(0, 600);
+  if (Object.keys(patch).length) {
+    const { error } = await ctx.db.from('instagram_conversations').update(patch).eq('owner_id', ctx.ownerId).eq('id', id);
+    if (error) throw new Error(error.message);
+  }
+  const feito: string[] = Object.keys(patch).length ? ['classificada'] : [];
+  let leadId: string | null = null;
+  if (args.virar_lead === true) {
+    const r = await toLead(ctx.db, ctx.ownerId, id, null, patch.summary ? { summary: patch.summary } as never : null);
+    leadId = r.leadId;
+    if (leadId) feito.push(r.created ? 'lead criado' : 'ligada ao lead');
+  }
+  if (args.precisa_humano === true) {
+    if (await setHuman(ctx.db, ctx.ownerId, id, true, null)) feito.push('passada para a equipe (tarefa criada)');
+  }
+  return { data: { ok: true, feito, lead_id: leadId }, text: feito.length ? `Feito: ${feito.join(', ')}.` : 'Nada mudou.', summary: feito.join(', ') || 'sem mudança' };
 }

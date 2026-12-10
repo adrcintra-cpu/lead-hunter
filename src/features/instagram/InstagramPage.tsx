@@ -422,6 +422,22 @@ function GeneralSettings({ settings, accounts, isAdmin, ownerId, onSaved }: { se
         </span>
       </label>
 
+      <label className="mt-5 flex items-start gap-2.5 rounded-xl border border-line px-4 py-4">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 accent-[rgb(var(--accent))]"
+          checked={s.museHandles}
+          disabled={lock}
+          onChange={(e) => setS({ ...s, museHandles: e.target.checked })}
+        />
+        <span>
+          <span className="block text-sm font-bold">O Muse cuida das conversas</span>
+          <span className="block text-xs text-ink-faint">
+            O Muse lê o Inbox pelo conector, classifica, responde no Direct (pela API oficial, dentro da janela de 24 h) e passa para a equipe quando precisar de humano. O BEELIE para de sugerir e responder aqui. As mensagens continuam chegando e aparecendo no Inbox.
+          </span>
+        </span>
+      </label>
+
       <fieldset className="mt-5 rounded-xl border border-line px-4 py-4">
         <legend className="px-1 text-sm font-bold">Comentou palavra-chave, recebe mensagem no Direct</legend>
         <label className="flex items-start gap-2.5">

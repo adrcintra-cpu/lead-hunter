@@ -119,7 +119,7 @@ export function byteLength(text: string): number {
 }
 
 async function settingsOf(db: Db, ownerId: string): Promise<Row | null> {
-  const { data } = await db.from('instagram_settings').select('enabled, mode, auto_reply, persona_extra, handoff_rules, daily_ai_limit, account_id').eq('owner_id', ownerId).maybeSingle();
+  const { data } = await db.from('instagram_settings').select('enabled, mode, auto_reply, persona_extra, handoff_rules, daily_ai_limit, account_id, criteria').eq('owner_id', ownerId).maybeSingle();
   return data ?? null;
 }
 
@@ -229,6 +229,7 @@ export async function suggest(db: Db, cfg: MetaConfig, ownerId: string, conversa
   const s = await settingsOf(db, ownerId);
   if (!s?.enabled) return { status: 'ignorada', reason: 'Módulo desligado.' };
   if (s.mode === 'observador' && !opts.force) return { status: 'ignorada', reason: 'Modo Observador: sem sugestões automáticas.' };
+  if ((s.criteria as Row | null)?.museHandles === true && !opts.force) return { status: 'ignorada', reason: 'O Muse cuida das conversas.' };
   const { data: conv } = await db.from('instagram_conversations').select('id, account_id, status, classification, username, name, lead_id, last_inbound_at').eq('id', conversationId).eq('owner_id', ownerId).maybeSingle();
   if (!conv) return { status: 'ignorada', reason: 'Conversa não encontrada.' };
   if (conv.classification === 'opt_out') return { status: 'ignorada', reason: 'A pessoa pediu para não receber mensagens.' };
