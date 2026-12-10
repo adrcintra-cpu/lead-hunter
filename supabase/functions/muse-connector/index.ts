@@ -139,6 +139,8 @@ async function callTool(ctx: Ctx, name: string, args: Row): Promise<ToolOut | nu
   if (name === 'registrar_evento_social') return registrarEvento(ctx, args);
   if (name === 'instagram_conversas') return igConversas(ctx, args);
   if (name === 'atualizar_lead') return atualizarLead(ctx, args);
+  if (name === 'consultar_tarefas') return consultarTarefas(ctx, args);
+  if (name === 'concluir_tarefa') return concluirTarefa(ctx, args);
   if (name === 'definir_proximo_passo') return definirProximoPasso(ctx, args);
   if (name === 'instagram_responder') return igResponder(ctx, args);
   if (name === 'instagram_classificar') return igClassificar(ctx, args);
@@ -936,5 +938,68 @@ async function definirProximoPasso(ctx: Ctx, args: Row): Promise<ToolOut> {
     data: { lead: out, responsavel: resp, observacao: obs },
     text: `Próximo passo definido para ${out?.empresa}: ${passo} em ${m[1]}.`,
     summary: `próximo passo ${m[1]}`,
+  };
+}
+
+
+// ---------- tarefas ----------
+
+async function consultarTarefas(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const limite = Math.min(100, Math.max(1, Number(args.limite) || 30));
+  const status = args.status === 'concluida' || args.status === 'todas' ? args.status : 'aberta';
+  let q = ctx.db
+    .from('tasks')
+    .select('id, title, description, owner_name, due_at, status, source, lead_id, created_at, done_at, leads(contact_name, stage, companies(legal_name, trade_name))')
+    .eq('owner_id', ctx.ownerId)
+    .order(status === 'concluida' ? 'done_at' : 'due_at', { ascending: status !== 'concluida', nullsFirst: false })
+    .limit(limite);
+  if (status !== 'todas') q = q.eq('status', status);
+  const lid = uuid(args.lead_id);
+  if (lid) q = q.eq('lead_id', lid);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  const now = Date.now();
+  const tarefas = (data ?? []).map((t: Row) => ({
+    tarefa_id: t.id,
+    titulo: t.title,
+    descricao: t.description ?? null,
+    responsavel: t.owner_name ?? null,
+    prazo: t.due_at,
+    atrasada: t.status === 'aberta' && !!t.due_at && Date.parse(t.due_at) < now,
+    status: t.status,
+    origem: t.source,
+    lead_id: t.lead_id,
+    empresa: t.leads?.companies?.trade_name || t.leads?.companies?.legal_name || null,
+    contato: t.leads?.contact_name ?? null,
+    etapa: t.leads?.stage ?? null,
+    concluida_em: t.done_at,
+  }));
+  const text = tarefas.length
+    ? tarefas.map((t: Row) => `- ${t.titulo}${t.empresa ? ` (${t.empresa})` : ''}${t.prazo ? ` · prazo ${String(t.prazo).slice(0, 10)}` : ''}${t.atrasada ? ' · atrasada' : ''}`).join('\n')
+    : 'Nenhuma tarefa encontrada.';
+  return { data: { total: tarefas.length, tarefas }, text, summary: `${tarefas.length} tarefas` };
+}
+
+async function concluirTarefa(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const id = uuid(args.tarefa_id);
+  if (!id) throw new Error('Informe tarefa_id.');
+  const reabrir = args.reabrir === true;
+  const { data: t, error } = await ctx.db
+    .from('tasks')
+    .update(reabrir ? { status: 'aberta', done_at: null } : { status: 'concluida', done_at: new Date().toISOString() })
+    .eq('owner_id', ctx.ownerId)
+    .eq('id', id)
+    .select('id, title, status, lead_id, done_at')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!t) throw new Error('Tarefa não encontrada.');
+  const obs = typeof args.observacao === 'string' && args.observacao.trim() ? args.observacao.trim().slice(0, 600) : null;
+  if (t.lead_id) {
+    await activity(ctx.db, ctx.ownerId, t.lead_id, 'note_added', `${reabrir ? 'Tarefa reaberta' : 'Tarefa concluída'} pelo Muse: ${t.title}${obs ? ` — ${obs}` : ''}`, { tarefa_id: t.id });
+  }
+  return {
+    data: { tarefa_id: t.id, titulo: t.title, status: t.status, concluida_em: t.done_at },
+    text: `${reabrir ? 'Reaberta' : 'Concluída'}: ${t.title}.`,
+    summary: `${reabrir ? 'reaberta' : 'concluída'}: ${String(t.title).slice(0, 60)}`,
   };
 }

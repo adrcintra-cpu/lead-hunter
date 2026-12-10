@@ -253,6 +253,35 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: 'consultar_tarefas',
+    title: 'Tarefas do OxySDR',
+    description: 'Lista as tarefas da equipe no OxySDR (abertas por padrão), com prazo, lead, origem (manual, cadência ou resposta) e se está atrasada.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['aberta', 'concluida', 'todas'], description: 'Padrão: aberta' },
+        lead_id: { type: 'string', description: 'Só as tarefas deste lead' },
+        limite: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'concluir_tarefa',
+    title: 'Concluir (liberar) tarefa',
+    description: 'Marca uma tarefa do OxySDR como concluída, com uma observação opcional que vai para o histórico do lead. Use reabrir: true para desfazer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tarefa_id: { type: 'string' },
+        observacao: { type: 'string', description: 'O que foi feito' },
+        reabrir: { type: 'boolean', description: 'true para voltar a tarefa para aberta' },
+      },
+      required: ['tarefa_id'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
 ];
 
 // ---------- normalização ----------

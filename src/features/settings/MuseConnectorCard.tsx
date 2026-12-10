@@ -25,6 +25,10 @@ const TOOL_LABEL: Record<string, string> = {
   consultar_leads: 'Consultou leads',
   fila_engajamento_hoje: 'Viu a fila de engajamento',
   resultados_semana: 'Viu os resultados da semana',
+  atualizar_lead: 'Atualizou um lead',
+  definir_proximo_passo: 'Definiu um próximo passo',
+  consultar_tarefas: 'Viu as tarefas',
+  concluir_tarefa: 'Concluiu uma tarefa',
 };
 
 const endpoint = `${(import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/+$/, '') ?? ''}/functions/v1/muse-connector`;
