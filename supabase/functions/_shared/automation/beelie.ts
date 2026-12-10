@@ -132,6 +132,8 @@ export interface ConversationSignals {
   needArea?: NeedArea | null;
   temperature?: Temperature | null;
   stage?: BeelieStage | null;
+  /** Texto do lead (conversa + resposta atual), para validar nomes citados. */
+  sourceText?: string;
 }
 
 export interface Fact {
@@ -210,7 +212,7 @@ const norm = (s: string) =>
 
 /** Palavras que nunca são nome de pessoa (respostas curtas, cumprimentos, cargos). */
 const NOT_NAME = new Set(
-  'sim nao ok certo isso eu ele ela voce oi ola bom boa dia tarde noite tudo bem obrigado obrigada valeu aqui la empresa equipe pessoal time setor marketing comercial vendas financeiro rh diretor diretora gerente coordenador coordenadora analista dono dona socio socia proprietario proprietaria ceo cmo responsavel assistente atendimento contato quem que pois porque mas entao ali hoje agora ainda pode claro perfeito exato beleza blz show top legal combinado sou mesmo mesma canal suporte central sac compras suprimentos juridico logistica faturamento cobranca expedicao producao diretoria gerencia ti recepcao recepcionista secretaria balcao loja escritorio whatsapp numero telefone bot robo virtual automatico geral administrativo atendente a o de da do das dos e'.split(' '),
+  'sim nao ok certo isso eu ele ela voce oi ola bom boa dia tarde noite tudo bem obrigado obrigada valeu aqui la empresa equipe pessoal time setor marketing comercial vendas financeiro rh diretor diretora gerente coordenador coordenadora analista dono dona socio socia proprietario proprietaria ceo cmo responsavel assistente atendimento contato quem que pois porque mas entao ali hoje agora ainda pode claro perfeito exato beleza blz show top legal combinado sou mesmo mesma canal suporte central sac compras suprimentos juridico logistica faturamento cobranca expedicao producao diretoria gerencia ti recepcao recepcionista secretaria balcao loja escritorio whatsapp numero telefone bot robo virtual automatico geral administrativo atendente gente nos alguem voces senhor senhora todos todas favor pessoas parceiro parceria fornecedor cliente clientes a o de da do das dos e'.split(' '),
 );
 const ROLE_WORDS =
   /\b(diretor|diretora|gerente|coordenador|coordenadora|supervisor|supervisora|analista|assistente|socio|socia|dono|dona|proprietario|proprietaria|fundador|fundadora|ceo|cmo|cto|cfo|coo|head|lider|responsavel|executivo|executiva|consultor|consultora|especialista|presidente|vice|administrador|administradora|comprador|compradora|vendedor|vendedora|marketing|comercial)\b/;
@@ -434,7 +436,7 @@ export function mergeIntel(
   lead: { contactName?: string | null; contactRole?: string | null; email?: string | null },
   s: ConversationSignals,
   at: string,
-  ctx: { companyName?: string } = {},
+  ctx: { companyName?: string; text?: string } = {},
 ): MergeResult {
   const intel = readIntel(currentRaw, at);
   const prev = { stage: intel.stage, temperature: intel.temperature };
@@ -445,7 +447,9 @@ export function mergeIntel(
 
   if (!auto) {
     // Pessoa indicada: registra à parte; nunca vira o nome de quem está falando.
-    const refName = cleanPersonName(get('referred_name')?.value, ctx.companyName);
+    // Nome indicado só vale se aparecer escrito na conversa (nunca inventa "Falar com Gente").
+    const refRaw = cleanPersonName(get('referred_name')?.value, ctx.companyName);
+    const refName = refRaw && (!ctx.text || norm(ctx.text).includes(norm(refRaw.split(' ')[0]))) ? refRaw : null;
     const refContact = get('referred_contact')?.value?.trim();
     if (!refName && refContact && EMAIL.test(refContact)) {
       // Indicou um setor ("Compras", "o setor de marketing") com e-mail: guarda o contato; o nome pode vir em seguida.

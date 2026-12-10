@@ -31,7 +31,7 @@ export const DEFAULT_ACTION: Record<ReplyCategory, string> = {
   posteriormente: 'Retomar o contato na data combinada.',
   nao_interessado: 'Agradecer e encerrar a prospecção.',
   sem_contato: 'Não entrar mais em contato.',
-  nao_identificado: 'Ler a resposta e decidir o próximo passo.',
+  nao_identificado: 'Responder com uma pergunta simples e confirmar quem cuida da área (nome e contato).',
   ausente: 'Aguardar o retorno da pessoa; a cadência continua.',
 };
 
@@ -315,6 +315,16 @@ const BOT_PATTERNS = [
   /\batendimento (de|das?) seg(unda)?\.?(-feira)? (a|à|até) sex/,
   /\bseg(unda)?\.?(-feira)? (a|à) sex(ta)?\.?(-feira)?,? (das )?\d{1,2} ?h/,
   /\bagradecemos (o seu|seu|pelo) contato\b/,
+  /\brespondid[oa] por (i\.? ?a\.?|intelig[eê]ncia artificial)/,
+  /\batendente virtual\b/,
+  /\bsou (a|o) [a-zà-ú]+,? (a |o )?(sua |seu )?(assistente|atendente)\b/,
+  /\b(sua|a|essa) conversa (ser[aá]|vai ser|est[aá] sendo) (transferida|encaminhada)/,
+  /\b(vou|irei|vamos) (te )?(transferir|encaminhar) (voc[eê]|sua conversa|seu atendimento) para (um|uma|o|a) (atendente|consultor|especialista)/,
+  // Robô que trata a Oxycom como cliente (pede dados de festa, tatuagem, pedido...).
+  /\b(data|dia) (da|do) (sua |seu )?(festa|evento|casamento|anivers[aá]rio)\b/,
+  /\b(refer[eê]ncia|ideia) (da|de|para (a )?sua) tatuagem\b/,
+  /\bmenores de (18|idade)\b/,
+  /\bpara (fazer|realizar) (o |seu )?(pedido|agendamento|or[cç]amento),? (informe|envie|digite|nos envie)\b/,
   /\bretornaremos (o mais breve|em breve|assim que)/,
   /\bresponderemos (a |sua |seu |sua mensagem |seu contato |voc[eê] )?(o mais breve|em breve|assim que)/,
   /\bseja bem[- ]vind[oa] (a|à|ao)\b/,
@@ -366,6 +376,22 @@ export function pickMenuOption(text: string): { n: string; label: string } | nul
     if (hit) return { n: hit.n, label: hit.label };
   }
   return null;
+}
+
+/** Recusa educada ("no momento não temos interesse", "agradeço, mas não") — nunca é interesse. */
+export function looksRefusal(text: string): boolean {
+  const t = text.replace(/^\[Áudio transcrito\]\s*/i, '').toLowerCase();
+  return /\b(n[aã]o|sem) (temos |tenho |h[aá] )?(nenhum )?interesse\b|\bn[aã]o (estamos|estou) interessad|\bn[aã]o (precisamos|necessitamos)\b/.test(t);
+}
+
+/**
+ * O lead pediu algo DA Oxycom (apresentação, contato, material) — não é pedido de orçamento.
+ * Preço, valor ou "quanto custa" continuam sendo orçamento.
+ */
+export function asksForPresentation(text: string): boolean {
+  const t = text.toLowerCase();
+  if (/\b(quanto (custa|fica|sai)|pre[cç]o|valor(es)?|or[cç]amento (de|do|da|para)|cota[cç][aã]o)\b/.test(t)) return false;
+  return /\b(apresenta[cç][aã]o|seu contato|o contato de voc|contato da (oxycom|empresa de voc)|material|portf[oó]lio|mais informa[cç][oõ]es sobre (a |sua |voc)|encaminhar (ao|para o|para a|à) (respons|ger|dir|s[oó]ci|dono|setor))/.test(t);
 }
 
 export function looksAutomated(text: string): boolean {

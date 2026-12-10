@@ -10,7 +10,7 @@ import { hasWhatsapp, sendWhatsapp, toE164Digits, waMeLink } from '../channels/m
 import { emailHtml, sendEmail } from '../channels/resend.ts';
 import { emailProblem } from './emailCheck.ts';
 import { inWindow, nextDayWindow, plan, startOfDayBRT, type Effect, type PlanContext } from './planner.ts';
-import { instagramFromKnowledge, siteFromKnowledge, withSiteInvite, ADVANCED_STAGES, analyzeReplyRules, checkInterest, hasRealInterest, looksAutomated, messageStage, normalizeAnalysis, parseSubject, renderTemplate, replyDecision, withOptOutFooter, type TemplateData } from './replies.ts';
+import { instagramFromKnowledge, siteFromKnowledge, withSiteInvite, ADVANCED_STAGES, analyzeReplyRules, checkInterest, hasRealInterest, looksAutomated, looksRefusal, asksForPresentation, messageStage, normalizeAnalysis, parseSubject, renderTemplate, replyDecision, withOptOutFooter, type TemplateData } from './replies.ts';
 import { analyzeSignalsRules, beelieBrief, cleanPersonName, collectCorrections, combineSignals, correctionsBrief, mergeIntel, NEED_AREAS, stageLabel, type ConversationSignals } from './beelie.ts';
 import { INBOUND_ORIGIN, SITE_ORIGIN, SITE_TOPIC_LABEL, type SiteTopic } from './unknownInbound.ts';
 import { META_ORIGIN, metaFormContext } from '../meta/leads.ts';
@@ -65,6 +65,7 @@ async function createTask(db: Db, ownerId: string, t: { leadId?: string; campaig
   if (t.leadId) await log(db, ownerId, t.leadId, 'task_created', `Tarefa criada: ${t.title}${t.ownerName ? ` (para ${t.ownerName})` : ''}`);
 }
 
+const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 /** Tarefas de conversa que têm vida própria (reunião aceita, falar com o indicado): nunca são fundidas. */
 const SPECIAL_TASK = /^(Agendar reunião|Falar com)/i;
 /** Peso do título: um pedido mais importante não é rebaixado por uma resposta seguinte. */
@@ -1164,11 +1165,25 @@ export async function handleInbound(db: Db, i: { ownerId: string; leadId: string
 
   // Interesse só com sinal real na conversa (não basta responder).
   const signals = combineSignals(aiSignals, analyzeSignalsRules(text, lastOutbound, { companyName: name, category: cls.category }));
-  // Mensagem de robô (menu, "é só chamar no número", horário de atendimento) não é interesse, orçamento nem reunião.
-  if (looksAutomated(text) && ['interessado', 'informacoes', 'orcamento', 'reuniao'].includes(cls.category)) {
-    cls = { ...cls, category: 'nao_identificado', classification: 'outro', suggestedAction: 'Atendimento automático: buscar uma pessoa por outro canal.' };
+  // Mensagem de robô (menu, assistente virtual, saudação automática repetida, pedido que trata a Oxycom
+  // como cliente) não é interesse, orçamento, reunião, objeção nem retorno combinado.
+  const leadMsgs = history.filter((m) => m.from === 'lead').map((m) => norm(m.text));
+  const repeated = leadMsgs.filter((x) => x && x === norm(text)).length >= 1 && norm(text).length > 20;
+  const automated = looksAutomated(text) || repeated;
+  if (automated && !['nao_interessado', 'sem_contato', 'ausente'].includes(cls.category)) {
+    cls = { ...cls, category: 'nao_identificado', classification: 'outro', suggestedAction: 'Resposta automática: pedir o contato de uma pessoa do comercial (nome e WhatsApp) ou buscar por outro canal.' };
   }
-  if (looksAutomated(text)) signals.intent = 'resposta_automatica';
+  if (automated) signals.intent = 'resposta_automatica';
+  // Recusa educada nunca é oportunidade.
+  if (!automated && looksRefusal(text) && !['nao_interessado', 'sem_contato'].includes(cls.category)) {
+    cls = { ...cls, category: 'nao_interessado', classification: 'nao_interessado', suggestedAction: 'Agradecer e encerrar a prospecção. Não insistir.' };
+    signals.intent = 'sem_interesse';
+  }
+  // Pediu apresentação/contato da Oxycom: é enviar o que foi pedido, não orçamento.
+  if (!automated && cls.category === 'orcamento' && asksForPresentation(text)) {
+    cls = { ...cls, category: 'informacoes', classification: 'interessado', suggestedAction: 'Enviar a apresentação da Oxycom (ou o contato pedido) para a pessoa avaliar.' };
+  }
+  signals.sourceText = history.filter((m) => m.from === 'lead').map((m) => m.text).concat(text).join('\n');
   cls = checkInterest(cls, signals);
 
   const active: Row[] = await must(db.from('enrollments').select('id, status, campaign_id').eq('lead_id', lead.id).in('status', ['ativa', 'pausada']));
@@ -1224,6 +1239,15 @@ export async function handleInbound(db: Db, i: { ownerId: string; leadId: string
 
   // Beelie: memória da conversa e enriquecimento do cadastro (só dado confirmado e não corrigido por pessoa).
   const intelResult = await applyBeelie(db, i.ownerId, lead, company, signals, at, camp, cls.category === 'reuniao');
+  // Só robô respondeu até agora: Identificação · Frio (nunca Engajamento/Quente por mensagem automática).
+  if (automated && intelResult?.intel && leadMsgs.every((x) => looksAutomated(x) || x === norm(text))) {
+    const it = intelResult.intel;
+    if (it.stage !== 'encerrado' && (it.stage !== 'identificacao' && it.stage !== 'abertura' || it.temperature !== 'frio')) {
+      it.stage = it.stage === 'abertura' ? 'abertura' : 'identificacao';
+      it.temperature = 'frio';
+      await db.from('leads').update({ beelie: it }).eq('id', lead.id);
+    }
+  }
 
   const d = replyDecision(cls.category, name, signals);
   if (d.suppress) {
@@ -1400,7 +1424,7 @@ export async function sendReferralEmail(db: Db, ownerId: string, lead: Row, comp
 /** Aplica a análise ao lead: memória (leads.beelie), cadastro, outro responsável e reunião. */
 async function applyBeelie(db: Db, ownerId: string, lead: Row, company: Row, signals: ConversationSignals, at: string, camp: Row | null, meetingTaskByDecision = false) {
   if (!('beelie' in lead)) return null; // migration ainda não aplicada: segue sem a memória
-  const r = mergeIntel(lead.beelie, { contactName: lead.contact_name, contactRole: lead.contact_role, email: lead.email }, signals, at, { companyName: nameOf(company) });
+  const r = mergeIntel(lead.beelie, { contactName: lead.contact_name, contactRole: lead.contact_role, email: lead.email }, signals, at, { companyName: nameOf(company), text: signals.sourceText });
   const patch: Row = { beelie: r.intel };
   if (r.patch.contactName) patch.contact_name = r.patch.contactName;
   if (r.patch.contactRole) patch.contact_role = r.patch.contactRole;

@@ -196,6 +196,12 @@ Categorias:
 - ausente: resposta automática de férias/ausência
 - nao_identificado: respondeu sem mostrar interesse nem recusa, ou não dá para saber
 Na dúvida entre nao_interessado e sem_contato, prefira sem_contato se houver pedido para parar de receber.
+REGRAS DA CASA (valem mais que qualquer outra leitura):
+1. Robô, atendente virtual ou resposta automática ("sou a assistente virtual", "atendente virtual", "respondido por I.A.", saudação automática repetida, menu, "sua conversa será transferida", horário de atendimento) NÃO é uma pessoa interessada: category nao_identificado, intent resposta_automatica, temperature frio, stage identificacao. Se o robô pede dados como se a Oxycom fosse cliente dele (data da festa, referência de tatuagem, pedido, "recebemos solicitações de orçamento"), continua sendo robô: nunca interessado nem orcamento.
+2. Direção da conversa: quem vende é a Oxycom. Se a pessoa pede algo à Oxycom (apresentação, contato, material, informações sobre a Oxycom), category informacoes e a ação é enviar o que foi pedido, para quem foi citado. orcamento só quando a pessoa pede preço/valor/proposta da Oxycom.
+3. Nunca invente pessoa: referred_name e contact_name só com um nome próprio escrito na mensagem. "fale com a gente", "nossa equipe", "o setor" não são nomes.
+4. Recusa educada ("no momento não temos interesse", "agradeço, mas não", "porta aberta") é nao_interessado, intent sem_interesse, temperature frio, stage encerrado. Nunca oportunidade nem quente.
+5. suggestedAction: sempre uma ação concreta e específica para esta conversa (o que fazer e com quem), nunca genérica como "ler a resposta e decidir".
 suggestedAction: uma frase curta e prática do que o vendedor deve fazer agora.
 followUpDays: só para "posteriormente", em quantos dias retomar (use o prazo citado; sem prazo, 30).
 
