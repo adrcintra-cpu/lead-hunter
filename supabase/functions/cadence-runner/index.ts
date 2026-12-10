@@ -8,6 +8,7 @@ import { timingSafeEqual } from '../_shared/channels/metaWhatsapp.ts';
 import { closeSilentNavigations } from '../_shared/automation/menuNavDb.ts';
 import { likeDue } from '../_shared/engagement/likes.ts';
 import { flagUnanswered } from '../_shared/automation/unanswered.ts';
+import { reviewInterested } from '../_shared/automation/reviewInterested.ts';
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('Método não permitido', { status: 405 });
@@ -23,6 +24,8 @@ Deno.serve(async (req) => {
     const likes = await likeDue(db).catch(() => ({ liked: 0, skipped: 0 }));
     // Lead respondeu e ficou sem réplica há mais de 1 hora: tarefa urgente no mesmo dia.
     const unanswered = await flagUnanswered(db).catch(() => 0);
+    // Revisão única dos leads em "interessado" (10/12/2026), alguns por rodada.
+    const reviewed = await reviewInterested(db).catch(() => 0);
     // Fila diária de perfis para engajar (Instagram/LinkedIn): pronta às 7h de Brasília, todo dia.
     let engagement: unknown = null;
     const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
@@ -32,7 +35,7 @@ Deno.serve(async (req) => {
         .then((r) => r.json())
         .catch((e) => ({ error: String(e) }));
     }
-    return Response.json({ ...summary, silentNavs, likes, engagement, unanswered });
+    return Response.json({ ...summary, silentNavs, likes, engagement, unanswered, reviewed });
   } catch (err) {
     return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
