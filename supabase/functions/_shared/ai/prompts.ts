@@ -232,7 +232,7 @@ stage: estágio sugerido (${BEELIE_STAGES.map((x) => x.id).join(', ')}). Só "re
             required: ['field', 'value', 'certainty'],
           },
         },
-        needArea: { type: ['string', 'null'], enum: [...Object.keys(NEED_AREAS), null] },
+        needArea: { anyOf: [{ type: 'string', enum: Object.keys(NEED_AREAS) }, { type: 'null' }] },
         temperature: { type: 'string', enum: ['frio', 'morno', 'quente'] },
         stage: { type: 'string', enum: BEELIE_STAGES.map((x) => x.id) },
       },
