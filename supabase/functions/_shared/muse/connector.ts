@@ -13,7 +13,7 @@ export const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 export const INSTRUCTIONS =
   'Conector do OxySDR, o CRM de prospecção da Oxycom. O Muse cuida só do Instagram e do LinkedIn: encontra prospects ' +
-  '(cadastrar_prospects), faz o engajamento do dia (fila_engajamento_hoje → registrar_engajamento), usando as contas de ' +
+  '(cadastrar_prospects), escolhe os posts e perfis e faz o engajamento do dia (registrar_engajamento), usando as contas de ' +
   'contas_sociais dentro dos limites diários, e informa o que acontecer nesses canais (registrar_resposta para mensagens ' +
   'recebidas, registrar_evento_social para conexões aceitas e similares). O OxySDR continua o restante sozinho: classifica, ' +
   'cria tarefas, move etapas e segue as cadências. O conector não acessa WhatsApp, e-mail, telefones nem conversas, e não apaga nada.';
@@ -96,7 +96,7 @@ export const TOOLS = [
   {
     name: 'registrar_engajamento',
     title: 'Registrar o engajamento feito',
-    description: 'Informa o que foi feito com os itens da fila de hoje: feita (com o texto realmente usado e a conta) ou descartada (com o motivo).',
+    description: 'Informa cada ação feita no Instagram/LinkedIn: itens da fila (com id) ou ações que você escolheu sozinho (sem id, com canal, tipo, perfil e post). Status feita (com texto_usado e conta_id) ou descartada (com motivo).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -106,7 +106,13 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string', description: 'id do item de fila_engajamento_hoje' },
+              id: { type: 'string', description: 'id do item de fila_engajamento_hoje. Deixe vazio para uma ação que você escolheu sozinho.' },
+              canal: { type: 'string', enum: ['instagram', 'linkedin'], description: 'Obrigatório quando não houver id' },
+              tipo: { type: 'string', enum: ['comentario', 'convite', 'mensagem'], description: 'Obrigatório quando não houver id' },
+              perfil: { type: 'string', description: '@perfil ou link do perfil abordado (sem id)' },
+              post: { type: 'string', description: 'Link do post comentado (sem id)' },
+              empresa: { type: 'string', description: 'Nome da empresa, se souber (sem id)' },
+              lead_id: { type: 'string', description: 'Se a empresa já estiver no OxySDR' },
               status: { type: 'string', enum: ['feita', 'descartada'] },
               texto_usado: { type: 'string', description: 'Texto realmente publicado/enviado (se feita)' },
               conta_id: { type: 'string', description: 'id da conta de contas_sociais usada' },

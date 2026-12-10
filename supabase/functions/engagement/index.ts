@@ -354,6 +354,15 @@ Deno.serve(async (req) => {
       if (!Number(o.daily_instagram) && !Number(o.daily_linkedin)) continue;
       const { count } = await db.from('engagement_queue').select('id', { count: 'exact', head: true }).eq('owner_id', o.owner_id).eq('for_date', day);
       if (count) continue; // já preparada hoje (por alguém ou por uma rodada anterior)
+      // Com o Muse conectado (chave usada nos últimos 7 dias), ele escolhe os posts: o OxySDR não monta a fila.
+      const { data: museKey } = await db
+        .from('connector_keys')
+        .select('id')
+        .eq('owner_id', o.owner_id)
+        .is('revoked_at', null)
+        .gte('last_used_at', new Date(Date.now() - 7 * 86400_000).toISOString())
+        .limit(1);
+      if (museKey?.length) continue;
       try {
         const r = await build(db, String(o.owner_id));
         done.push({ owner: o.owner_id, ok: true, r });

@@ -23,6 +23,9 @@ export interface EngItem {
   externalId: string | null;
   likedAt: string | null;
   likeError: string | null;
+  /** 'muse' quando o Muse fez/descartou; null quando foi a equipe. */
+  doneVia: string | null;
+  accountId: string | null;
 }
 
 export interface EngTheme {
@@ -82,17 +85,60 @@ const map = (r: Record<string, unknown>): EngItem => ({
   externalId: (r.external_id as string) ?? null,
   likedAt: (r.liked_at as string) ?? null,
   likeError: (r.like_error as string) ?? null,
+  doneVia: (r.done_via as string) ?? null,
+  accountId: (r.account_id as string) ?? null,
 });
 
-export async function loadQueue(today: string): Promise<{ pending: EngItem[]; done: EngItem[] }> {
+export async function loadQueue(today: string): Promise<{ pending: EngItem[]; done: EngItem[]; discarded: EngItem[] }> {
   const db = need();
-  const [p, d] = await Promise.all([
+  const week = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const [p, d, x] = await Promise.all([
     db.from('engagement_queue').select('*').eq('status', 'sugerida').lte('for_date', today).order('channel').order('created_at'),
-    db.from('engagement_queue').select('*').eq('status', 'feita').gte('done_at', new Date(Date.now() - 7 * 86400_000).toISOString()).order('done_at', { ascending: false }).limit(50),
+    db.from('engagement_queue').select('*').eq('status', 'feita').gte('done_at', week).order('done_at', { ascending: false }).limit(100),
+    db.from('engagement_queue').select('*').eq('status', 'descartada').eq('done_via', 'muse').gte('done_at', week).order('done_at', { ascending: false }).limit(50),
   ]);
   if (p.error) throw new Error(p.error.message);
   if (d.error) throw new Error(d.error.message);
-  return { pending: (p.data ?? []).map(map), done: (d.data ?? []).map(map) };
+  return { pending: (p.data ?? []).map(map), done: (d.data ?? []).map(map), discarded: x.error ? [] : (x.data ?? []).map(map) };
+}
+
+export interface SocialAccount {
+  id: string;
+  channel: EngChannel;
+  label: string;
+  dailyComments: number;
+  dailyInvites: number;
+  dailyMessages: number;
+  active: boolean;
+}
+
+/** Contas que o Muse usa (Configurações → Contas sociais). Sem tabela, lista vazia. */
+export async function loadSocialAccounts(): Promise<SocialAccount[]> {
+  const { data, error } = await need().from('social_accounts').select('id, channel, label, daily_comments, daily_invites, daily_messages, active').order('channel');
+  if (error) return [];
+  return (data ?? []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    channel: r.channel as EngChannel,
+    label: String(r.label),
+    dailyComments: Number(r.daily_comments) || 0,
+    dailyInvites: Number(r.daily_invites) || 0,
+    dailyMessages: Number(r.daily_messages) || 0,
+    active: !!r.active,
+  }));
+}
+
+/** O Muse está conectado? (chave ativa usada nos últimos 7 dias) */
+export async function museActive(): Promise<boolean> {
+  const { data, error } = await need().from('connector_keys').select('last_used_at').is('revoked_at', null).not('last_used_at', 'is', null).order('last_used_at', { ascending: false }).limit(1);
+  if (error || !data?.[0]) return false;
+  return Date.now() - new Date(String(data[0].last_used_at)).getTime() < 7 * 86400_000;
+}
+
+/** Descarta sugestões antigas (de dias anteriores) que ninguém fez. */
+export async function discardStale(today: string): Promise<number> {
+  const { data, error } = await need().from('engagement_queue').update({ status: 'descartada', done_at: new Date().toISOString() }).eq('status', 'sugerida').lt('for_date', today).select('id');
+  if (error) throw new Error(error.message);
+  return data?.length ?? 0;
 }
 
 export async function loadSettings(): Promise<EngSettings> {

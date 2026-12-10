@@ -511,12 +511,17 @@ async function registrarEngajamento(ctx: Ctx, args: Row): Promise<ToolOut> {
   for (const it of itens) {
     const id = String(it.id ?? '');
     const status = it.status === 'feita' ? 'feita' : it.status === 'descartada' ? 'descartada' : '';
+    if (!id && status) {
+      res.push(await novoEngajamento(ctx, it, status, valid));
+      continue;
+    }
     if (!/^[0-9a-f-]{36}$/i.test(id) || !status) {
       res.push({ id, ok: false, motivo: 'id ou status inválido' });
       continue;
     }
     const patch: Row = { status, done_at: new Date().toISOString(), done_via: 'muse' };
     if (status === 'feita' && typeof it.texto_usado === 'string' && it.texto_usado.trim()) patch.final_text = it.texto_usado.trim().slice(0, 3000);
+    if (status === 'descartada' && typeof it.motivo === 'string' && it.motivo.trim()) patch.final_text = it.motivo.trim().slice(0, 500);
     if (typeof it.conta_id === 'string' && valid.has(it.conta_id)) patch.account_id = it.conta_id;
     const { data: row, error } = await ctx.db
       .from('engagement_queue')
@@ -622,4 +627,50 @@ async function registrarEvento(ctx: Ctx, args: Row): Promise<ToolOut> {
     await ctx.db.from('leads').update({ next_action: 'Conexão aceita no LinkedIn: enviar a primeira mensagem.', next_action_at: new Date().toISOString() }).eq('owner_id', ctx.ownerId).eq('id', lead.id).in('stage', ['novo', 'qualificado', 'contato_preparado', 'contatado', 'em_cadencia', 'sem_resposta']);
   }
   return { data: { lead_id: lead.id, ok: true }, text: `Registrado: ${label[tipo]} (${canal}).`, summary: `${tipo} ${canal}` };
+}
+
+
+/** Ação que o Muse escolheu sozinho (sem item na fila): entra já como feita/descartada. */
+async function novoEngajamento(ctx: Ctx, it: Row, status: string, valid: Set<string>): Promise<Row> {
+  const canal = it.canal === 'linkedin' ? 'linkedin' : it.canal === 'instagram' ? 'instagram' : '';
+  const tipo = ['comentario', 'convite', 'mensagem'].includes(String(it.tipo)) ? String(it.tipo) : '';
+  const texto = typeof it.texto_usado === 'string' ? it.texto_usado.trim().slice(0, 3000) : '';
+  const motivo = typeof it.motivo === 'string' ? it.motivo.trim().slice(0, 500) : '';
+  const perfil = typeof it.perfil === 'string' ? it.perfil.trim().slice(0, 500) : '';
+  const post = typeof it.post === 'string' ? it.post.trim().slice(0, 500) : '';
+  if (!canal || !tipo) return { ok: false, motivo: 'informe canal (instagram/linkedin) e tipo (comentario/convite/mensagem)' };
+  if (status === 'feita' && !texto && tipo !== 'convite') return { ok: false, motivo: 'informe o texto_usado' };
+  const lead = await findLead(ctx, it);
+  const handle = igHandle(perfil);
+  const title = String(it.empresa ?? '').trim().slice(0, 160) || (handle ? `@${handle}` : perfil || 'Perfil');
+  const now = new Date().toISOString();
+  const { data, error } = await ctx.db
+    .from('engagement_queue')
+    .insert({
+      owner_id: ctx.ownerId,
+      channel: canal,
+      kind: tipo,
+      lead_id: lead?.id ?? null,
+      company_id: lead?.company_id ?? null,
+      title,
+      profile_url: perfil ? (/^https?:\/\//.test(perfil) ? perfil : handle ? `https://www.instagram.com/${handle}/` : null) : null,
+      target_url: /^https?:\/\//.test(post) ? post : null,
+      context: 'Escolhido pelo Muse',
+      suggestion: texto || motivo || '(convite sem mensagem)',
+      final_text: status === 'feita' ? texto || null : motivo || null,
+      status,
+      for_date: todaySP(),
+      done_at: now,
+      done_via: 'muse',
+      account_id: typeof it.conta_id === 'string' && valid.has(it.conta_id) ? it.conta_id : null,
+    })
+    .select('id')
+    .single();
+  if (error || !data) return { ok: false, motivo: error?.message ?? 'falha ao gravar' };
+  if (lead && status === 'feita') {
+    const what = { comentario: 'Comentário', convite: 'Convite de conexão', mensagem: 'Mensagem' }[tipo];
+    await activity(ctx.db, ctx.ownerId, lead.id, 'message_sent', `${what} no ${canal === 'linkedin' ? 'LinkedIn' : 'Instagram'} feito pelo Muse`, { canal, tipo, texto: texto || null });
+    await ctx.db.from('leads').update({ last_contact_at: now }).eq('owner_id', ctx.ownerId).eq('id', lead.id);
+  }
+  return { id: data.id, ok: true, status, lead_id: lead?.id ?? null };
 }

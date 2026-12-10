@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AtSign, Check, Copy, ExternalLink, Briefcase, Heart, Plus, RefreshCw, Settings2, Sparkles, Trash2, X } from 'lucide-react';
 import { useApp } from '@/store/AppStore';
@@ -21,6 +21,10 @@ import {
   type EngItem,
   type EngSettings,
   type EngTheme,
+  type SocialAccount,
+  discardStale,
+  loadSocialAccounts,
+  museActive,
 } from '@/services/engagement';
 import { AutomationsTab, ConversationsTab, MetaConfig, MetaLeadsTab, ReportsTab, useMetaLeads } from './MetaLeadsTabs';
 
@@ -108,26 +112,41 @@ function QueueSettings({ ownerId, canWrite }: { ownerId: string; canWrite: boole
 }
 
 /** Engajamento social assistido: o OxySDR encontra e escreve; você envia na rede e marca como feito. */
+type View = 'feito' | 'voce' | 'sugestoes';
+
 function SocialQueue({ tabs }: { tabs: ReactNode }) {
   const { team, session, toast } = useApp();
   const canWrite = !team || team.role !== 'leitura';
   const ownerId = team?.ownerId ?? session?.userId ?? '';
   const [items, setItems] = useState<EngItem[] | null>(null);
   const [done, setDone] = useState<EngItem[]>([]);
+  const [discarded, setDiscarded] = useState<EngItem[]>([]);
+  const [accounts, setAccounts] = useState<SocialAccount[]>([]);
+  const [muse, setMuse] = useState(false);
   const [settings, setSettings] = useState<EngSettings | null>(null);
   const [error, setError] = useState('');
   const [building, setBuilding] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [filter, setFilter] = useState<'todos' | 'instagram' | 'linkedin'>('todos');
+  const [view, setView] = useState<View>('feito');
   const [liked, setLiked] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const [q, s, l] = await Promise.all([loadQueue(today()), loadSettings(), likesToday(today()).catch(() => 0)]);
+      const [q, s, l, acc, m] = await Promise.all([
+        loadQueue(today()),
+        loadSettings(),
+        likesToday(today()).catch(() => 0),
+        loadSocialAccounts().catch(() => []),
+        museActive().catch(() => false),
+      ]);
       setLiked(l);
       setItems(q.pending);
       setDone(q.done);
+      setDiscarded(q.discarded);
+      setAccounts(acc);
+      setMuse(m || q.done.some((d) => d.doneVia === 'muse'));
       setSettings(s);
       setError('');
     } catch (e) {
@@ -144,7 +163,8 @@ function SocialQueue({ tabs }: { tabs: ReactNode }) {
     try {
       const r = await buildQueue();
       setNotes(r.notes ?? []);
-      toast(r.created ? `${r.created} ${r.created === 1 ? 'interação preparada' : 'interações preparadas'} para hoje.` : 'Nada novo para preparar agora.', r.created ? 'success' : undefined);
+      toast(r.created ? `${r.created} ${r.created === 1 ? 'sugestão preparada' : 'sugestões preparadas'}.` : 'Nada novo para sugerir agora.', r.created ? 'success' : undefined);
+      setView('sugestoes');
       await load();
     } catch (e) {
       toast((e as Error).message);
@@ -152,22 +172,46 @@ function SocialQueue({ tabs }: { tabs: ReactNode }) {
       setBuilding(false);
     }
   };
+  const clearStale = async () => {
+    try {
+      const n = await discardStale(today());
+      toast(n ? `${n} sugestões antigas arquivadas.` : 'Nada antigo para arquivar.', 'success');
+      await load();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
 
-  const visible = useMemo(() => (items ?? []).filter((i) => filter === 'todos' || i.channel === filter), [items, filter]);
-  const count = (ch: EngItem['channel']) => (items ?? []).filter((i) => i.channel === ch).length;
+  const byCh = <T extends { channel: EngItem['channel'] }>(list: T[]) => list.filter((i) => filter === 'todos' || i.channel === filter);
+  const fresh = (items ?? []).filter((i) => i.forDate >= today());
+  const stale = (items ?? []).length - fresh.length;
+  const todayDone = done.filter((d) => (d.doneAt ?? '').slice(0, 10) >= today());
+  const museToday = todayDone.filter((d) => d.doneVia === 'muse');
+  const accLabel = (id: string | null) => accounts.find((a) => a.id === id)?.label ?? null;
+  const used = (acc: SocialAccount, kind: EngItem['kind']) => todayDone.filter((d) => d.accountId === acc.id && d.kind === kind).length;
+
+  const viewTabs: { id: View; label: string; n: number }[] = [
+    { id: 'feito', label: 'Feito', n: done.length },
+    { id: 'voce', label: 'Precisa de você', n: discarded.length },
+    { id: 'sugestoes', label: 'Sugestões do OxySDR', n: fresh.length },
+  ];
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Engajamento social"
-        subtitle="O OxySDR encontra os perfis e posts e escreve o texto no tom do Beelie. Comentários e convites você envia na rede e marca como feito. Curtir pode ser automático (API oficial da Meta, nos Ajustes)."
+        subtitle={
+          muse
+            ? 'O Muse escolhe os posts e perfis no Instagram e no LinkedIn, comenta e convida com as contas da equipe e informa tudo aqui. Respostas entram nas Conversas e seguem o fluxo normal.'
+            : 'Conecte o Muse (Configurações → Muse) para ele cuidar do Instagram e do LinkedIn. Enquanto isso, o OxySDR sugere posts e textos para a equipe fazer à mão.'
+        }
         actions={
           <>
             <button className="btn btn-outline" onClick={() => setShowSettings((v) => !v)}>
               <Settings2 size={18} /> Ajustes
             </button>
-            <button className="btn btn-primary" disabled={!canWrite || building} onClick={() => void build()}>
-              {building ? <Spinner /> : <Sparkles size={18} />} {building ? 'Preparando…' : 'Preparar fila de hoje'}
+            <button className={cx('btn', muse ? 'btn-outline' : 'btn-primary')} disabled={!canWrite || building} onClick={() => void build()}>
+              {building ? <Spinner /> : <Sparkles size={18} />} {building ? 'Preparando…' : 'Sugerir posts'}
             </button>
           </>
         }
@@ -183,62 +227,169 @@ function SocialQueue({ tabs }: { tabs: ReactNode }) {
         </div>
       )}
 
-      {settings?.autoLike && (
-        <div className="card flex flex-wrap items-center gap-3 p-4 text-sm">
-          <Heart size={18} className="text-accent" />
-          <span>
-            <b>Curtida automática ligada:</b> {liked} de {settings.dailyLikes} curtidas hoje. O OxySDR curte um post por vez, com intervalo, entre 8h e 21h.
+      <section className="card p-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className={cx('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-bold', muse ? 'bg-good-soft text-good' : 'bg-warn-soft text-warn')}>
+            <span className="h-1.5 w-1.5 rounded-full bg-current" /> Muse {muse ? 'conectado' : 'aguardando conexão'}
           </span>
+          <h2 className="text-[17px] font-bold">
+            {muse ? `Hoje o Muse fez ${museToday.length} ${museToday.length === 1 ? 'ação' : 'ações'}` : 'O Muse ainda não trabalhou nesta semana'}
+          </h2>
+          {settings?.autoLike && (
+            <span className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-ink-2">
+              <Heart size={14} className="text-accent" /> Curtida automática: {liked} de {settings.dailyLikes} hoje
+            </span>
+          )}
         </div>
-      )}
+        {accounts.length > 0 ? (
+          <ul className="mt-4 grid gap-2 sm:grid-cols-2">
+            {accounts.filter((a) => a.active).map((a) => (
+              <li key={a.id} className="rounded-xl border border-line px-4 py-3 text-[13.5px]">
+                <div className="flex items-center gap-2 font-semibold">
+                  {a.channel === 'instagram' ? <AtSign size={14} /> : <Briefcase size={14} />} {a.label}
+                </div>
+                <p className="mt-1 text-ink-faint">
+                  Hoje: {used(a, 'comentario')}/{a.dailyComments} comentários · {used(a, 'convite')}/{a.dailyInvites} {a.channel === 'linkedin' ? 'convites' : 'follows'} ·{' '}
+                  {used(a, 'mensagem')}/{a.dailyMessages} mensagens
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-[13.5px] text-ink-faint">Nenhuma conta social cadastrada. Cadastre em Configurações → Contas sociais (Muse) para ele saber quais usar e os limites.</p>
+        )}
+      </section>
 
       {showSettings && settings && <SettingsCard initial={settings} ownerId={ownerId} canWrite={canWrite} onSaved={(s) => { setSettings(s); setShowSettings(false); toast('Ajustes salvos.', 'success'); }} />}
 
       <div className="flex flex-wrap items-center gap-2">
-        {(['todos', 'instagram', 'linkedin'] as const).map((f) => (
-          <button key={f} className={cx('btn', filter === f ? 'btn-dark' : 'btn-outline')} onClick={() => setFilter(f)}>
-            {f === 'todos' ? `Todos · ${items?.length ?? 0}` : f === 'instagram' ? `Instagram · ${count('instagram')}` : `LinkedIn · ${count('linkedin')}`}
+        <div className="inline-flex rounded-full bg-ink/5 p-1">
+          {viewTabs.map((t) => (
+            <button
+              key={t.id}
+              className={cx('rounded-full px-4 py-2 text-[13.5px] font-semibold', view === t.id ? 'bg-white shadow-sm' : 'text-ink-2')}
+              onClick={() => setView(t.id)}
+            >
+              {t.label} · {t.n}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {(['todos', 'instagram', 'linkedin'] as const).map((f) => (
+            <button key={f} className={cx('btn !h-9 !px-3 text-[13px]', filter === f ? 'btn-dark' : 'btn-outline')} onClick={() => setFilter(f)}>
+              {f === 'todos' ? 'Todos' : f === 'instagram' ? 'Instagram' : 'LinkedIn'}
+            </button>
+          ))}
+          <button className="btn btn-ghost" onClick={() => void load()} title="Atualizar">
+            <RefreshCw size={16} />
           </button>
-        ))}
-        <button className="btn btn-ghost ml-auto" onClick={() => void load()} title="Atualizar">
-          <RefreshCw size={16} />
-        </button>
+        </div>
       </div>
 
       {items === null && !error ? (
         <div className="card p-10 text-center"><Spinner /></div>
-      ) : visible.length === 0 ? (
-        <div className="card">
-          <EmptyState
-            icon={<Sparkles size={28} />}
-            title="Nenhuma interação pendente"
-            action={canWrite && <button className="btn btn-primary" disabled={building} onClick={() => void build()}><Sparkles size={18} /> Preparar fila de hoje</button>}
-          >
-            Clique em Preparar fila: o OxySDR separa até {settings?.dailyInstagram ?? 10} posts do Instagram e {settings?.dailyLinkedin ?? 10} decisores no LinkedIn, já com o texto pronto.
-          </EmptyState>
-        </div>
-      ) : (
-        <ul className="space-y-3">
-          {visible.map((i) => (
-            <QueueCard key={i.id} item={i} canWrite={canWrite} onChange={load} />
-          ))}
-        </ul>
-      )}
-
-      {done.length > 0 && (
-        <section className="card p-5">
-          <h2 className="text-[15px] font-extrabold">Feitas nos últimos 7 dias · {done.length}</h2>
-          <ul className="mt-3 space-y-2 text-sm">
-            {done.map((d) => (
-              <li key={d.id} className="flex items-center gap-2 text-ink-2">
-                <Check size={16} className="text-good" />
-                <span className="font-semibold">{d.channel === 'instagram' ? 'Instagram' : 'LinkedIn'}</span> · {KIND_LABEL[d.kind]} · {d.title}
-              </li>
+      ) : view === 'feito' ? (
+        byCh(done).length === 0 ? (
+          <div className="card">
+            <EmptyState icon={<Check size={28} />} title="Nada feito nos últimos 7 dias">
+              {muse ? 'Quando o Muse comentar, convidar ou enviar mensagem, aparece aqui com o texto usado e a conta.' : 'Conecte o Muse ou use as Sugestões do OxySDR.'}
+            </EmptyState>
+          </div>
+        ) : (
+          <ul className="space-y-3">
+            {byCh(done).map((d) => (
+              <DoneCard key={d.id} item={d} account={accLabel(d.accountId)} />
             ))}
           </ul>
-        </section>
+        )
+      ) : view === 'voce' ? (
+        byCh(discarded).length === 0 ? (
+          <div className="card">
+            <EmptyState icon={<Sparkles size={28} />} title="Nada esperando por você">
+              Itens que o Muse deixou de fazer aparecem aqui com o motivo. Respostas de prospects ficam em Conversas.
+            </EmptyState>
+          </div>
+        ) : (
+          <ul className="space-y-3">
+            {byCh(discarded).map((d) => (
+              <DoneCard key={d.id} item={d} account={accLabel(d.accountId)} />
+            ))}
+          </ul>
+        )
+      ) : (
+        <>
+          {stale > 0 && canWrite && (
+            <div className="card flex flex-wrap items-center gap-3 p-4 text-sm">
+              <span>{stale} sugestões de dias anteriores ninguém fez.</span>
+              <button className="btn btn-outline ml-auto" onClick={() => void clearStale()}>
+                <X size={16} /> Arquivar antigas
+              </button>
+            </div>
+          )}
+          {byCh(fresh).length === 0 ? (
+            <div className="card">
+              <EmptyState
+                icon={<Sparkles size={28} />}
+                title="Sem sugestões para hoje"
+                action={canWrite && <button className="btn btn-outline" disabled={building} onClick={() => void build()}><Sparkles size={18} /> Sugerir posts</button>}
+              >
+                {muse
+                  ? 'O Muse escolhe os próprios posts. Use as sugestões só se quiser fazer algo à mão.'
+                  : `O OxySDR separa até ${settings?.dailyInstagram ?? 10} posts do Instagram e ${settings?.dailyLinkedin ?? 10} decisores no LinkedIn, já com o texto.`}
+              </EmptyState>
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {byCh(fresh).map((i) => (
+                <QueueCard key={i.id} item={i} canWrite={canWrite} onChange={load} />
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
+  );
+}
+
+/** O que foi feito (ou deixado de lado) no Instagram/LinkedIn, pelo Muse ou pela equipe. */
+function DoneCard({ item, account }: { item: EngItem; account: string | null }) {
+  const drawer = useLeadDrawer();
+  const url = item.targetUrl || item.profileUrl;
+  const when = item.doneAt ? new Date(item.doneAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const discarded = item.status === 'descartada';
+  return (
+    <li className="card p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="glass-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-bold">
+          {item.channel === 'instagram' ? <AtSign size={14} /> : <Briefcase size={14} />} {item.channel === 'instagram' ? 'Instagram' : 'LinkedIn'}
+        </span>
+        <span className="text-[13px] font-semibold text-ink-faint">{KIND_LABEL[item.kind]}</span>
+        <h3 className="text-[15px] font-bold">{item.title}</h3>
+        {item.leadId && (
+          <button className="text-[13px] font-semibold text-accent hover:underline" onClick={() => drawer.open(item.leadId!)}>
+            Ver lead
+          </button>
+        )}
+        <span className={cx('rounded-full px-2.5 py-0.5 text-[12px] font-bold', item.doneVia === 'muse' ? 'bg-accent-soft text-accent' : 'bg-ink/5 text-ink-2')}>
+          {item.doneVia === 'muse' ? 'Muse' : 'Equipe'}
+        </span>
+        <span className="ml-auto text-[12.5px] text-ink-faint">
+          {account ? `${account} · ` : ''}
+          {when}
+        </span>
+      </div>
+      {item.finalText && (
+        <p className={cx('mt-3 rounded-xl border border-line px-4 py-3 text-[14.5px]', discarded && 'text-ink-2')}>
+          {discarded ? <b>Motivo: </b> : null}
+          {item.finalText}
+        </p>
+      )}
+      {url && (
+        <a href={url} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent hover:underline">
+          <ExternalLink size={14} /> {discarded ? 'Abrir e fazer eu mesmo' : 'Ver na rede'}
+        </a>
+      )}
+    </li>
   );
 }
 
