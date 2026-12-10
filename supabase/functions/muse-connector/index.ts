@@ -9,6 +9,7 @@
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { handleInbound } from '../_shared/automation/engine.ts';
+import { applyCorrection, BEELIE_STAGES, correctionLabel, readIntel, type BeelieStage, type Temperature } from '../_shared/automation/beelie.ts';
 import { openToken } from '../_shared/instagram/crypto.ts';
 import { metaConfig } from '../_shared/instagram/graph.ts';
 import { sendText, setHuman, toLead, windowOpen } from '../_shared/instagram/inbox.ts';
@@ -140,6 +141,7 @@ async function callTool(ctx: Ctx, name: string, args: Row): Promise<ToolOut | nu
   if (name === 'instagram_conversas') return igConversas(ctx, args);
   if (name === 'atualizar_lead') return atualizarLead(ctx, args);
   if (name === 'consultar_tarefas') return consultarTarefas(ctx, args);
+  if (name === 'reportar_erro_beelie') return reportarErroBeelie(ctx, args);
   if (name === 'concluir_tarefa') return concluirTarefa(ctx, args);
   if (name === 'definir_proximo_passo') return definirProximoPasso(ctx, args);
   if (name === 'instagram_responder') return igResponder(ctx, args);
@@ -1001,5 +1003,73 @@ async function concluirTarefa(ctx: Ctx, args: Row): Promise<ToolOut> {
     data: { tarefa_id: t.id, titulo: t.title, status: t.status, concluida_em: t.done_at },
     text: `${reabrir ? 'Reaberta' : 'Concluída'}: ${t.title}.`,
     summary: `${reabrir ? 'reaberta' : 'concluída'}: ${String(t.title).slice(0, 60)}`,
+  };
+}
+
+
+// ---------- "O Beelie errou?" ----------
+
+async function reportarErroBeelie(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const id = uuid(args.lead_id);
+  const desc = typeof args.descricao_erro === 'string' ? args.descricao_erro.replace(/\s+/g, ' ').trim() : '';
+  if (!id || !desc) throw new Error('Informe lead_id e descricao_erro.');
+  const { data: lead } = await ctx.db.from('leads').select('id, beelie, stage, next_action').eq('owner_id', ctx.ownerId).eq('id', id).maybeSingle();
+  if (!lead) throw new Error('Lead não encontrado no OxySDR.');
+  const now = new Date().toISOString();
+  const cur = readIntel(lead.beelie, now);
+  const st = String(args.estagio_conversa_esperado ?? '');
+  const tp = String(args.temperatura_esperada ?? '');
+  const to = {
+    stage: (BEELIE_STAGES.some((x) => x.id === st && x.id !== 'reuniao') ? st : cur.stage) as BeelieStage,
+    temperature: (['frio', 'morno', 'quente'].includes(tp) ? tp : cur.temperature) as Temperature,
+  };
+  let tarefa: Row | null = null;
+  const tid = uuid(args.tarefa_id);
+  if (tid) {
+    const { data } = await ctx.db.from('tasks').select('id, title, status').eq('owner_id', ctx.ownerId).eq('id', tid).maybeSingle();
+    if (!data) throw new Error('tarefa_id não encontrada.');
+    tarefa = data;
+  }
+  const etapa = typeof args.classificacao_esperada === 'string' && args.classificacao_esperada.trim() ? args.classificacao_esperada.trim() : null;
+  const passo = typeof args.proximo_passo_esperado === 'string' && args.proximo_passo_esperado.trim() ? args.proximo_passo_esperado.trim().slice(0, 200) : null;
+  // O motivo é o que o Beelie lê nas próximas classificações: o certo vem primeiro, para não ser cortado.
+  const reason = [etapa ? `Etapa certa: ${etapa}.` : '', passo ? `Próximo passo certo: ${passo}.` : '', desc].filter(Boolean).join(' ');
+  // Mesma mensagem que o botão usa: a última resposta do lead (o que o Beelie leu).
+  const { data: msg } = await ctx.db.from('inbound_messages').select('body').eq('lead_id', id).order('received_at', { ascending: false }).limit(1);
+  const beelie = applyCorrection(lead.beelie, to, { leadText: msg?.[0]?.body ?? undefined, reason }, now);
+  const c = beelie.corrections![0];
+  const { error } = await ctx.db.from('leads').update({ beelie }).eq('owner_id', ctx.ownerId).eq('id', id);
+  if (error) throw new Error(error.message);
+  await activity(
+    ctx.db,
+    ctx.ownerId,
+    id,
+    'lead_updated',
+    `Classificação do assistente corrigida: ${correctionLabel(c, 'O assistente')}${c.reason ? ` (${c.reason})` : ''} — informado pelo Muse`,
+    {
+      kind: 'beelie_correction',
+      from: c.from,
+      to: c.to,
+      descricao_erro: desc,
+      classificacao_esperada: etapa,
+      proximo_passo_esperado: passo,
+      tarefa_id: tarefa?.id ?? null,
+    },
+  );
+  return {
+    data: {
+      registrado: true,
+      correcao_em: c.at,
+      de: c.from,
+      para: c.to,
+      motivo_registrado: c.reason ?? null,
+      lead: { lead_id: id, etapa_atual: lead.stage, proximo_passo_atual: lead.next_action ?? null },
+      tarefa: tarefa ? { tarefa_id: tarefa.id, titulo: tarefa.title, status: tarefa.status } : null,
+    },
+    text:
+      `Correção registrada no lead: ${correctionLabel(c, 'Beelie')}. O Beelie vai usar como exemplo.` +
+      (etapa && etapa !== lead.stage ? ` A etapa do CRM continua "${lead.stage}": use atualizar_lead para mudar para "${etapa}".` : '') +
+      (tarefa && tarefa.status === 'aberta' ? ` A tarefa "${tarefa.title}" continua aberta: use concluir_tarefa se ela não fizer sentido.` : ''),
+    summary: 'erro do Beelie registrado',
   };
 }

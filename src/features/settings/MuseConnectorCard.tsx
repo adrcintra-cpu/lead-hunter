@@ -29,6 +29,7 @@ const TOOL_LABEL: Record<string, string> = {
   definir_proximo_passo: 'Definiu um próximo passo',
   consultar_tarefas: 'Viu as tarefas',
   concluir_tarefa: 'Concluiu uma tarefa',
+  reportar_erro_beelie: 'Reportou erro do Beelie',
 };
 
 const endpoint = `${(import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/+$/, '') ?? ''}/functions/v1/muse-connector`;

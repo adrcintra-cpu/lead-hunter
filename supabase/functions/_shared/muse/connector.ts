@@ -282,6 +282,27 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: 'reportar_erro_beelie',
+    title: 'O Beelie errou?',
+    description:
+      'Faz o mesmo que o botão "O Beelie errou?" do painel: registra a classificação certa da conversa (estágio e temperatura) e o motivo no lead; ' +
+      'o Beelie usa essas correções como exemplo nas próximas classificações. Não muda a etapa do CRM, a tarefa nem o próximo passo: para isso use atualizar_lead, concluir_tarefa e definir_proximo_passo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lead_id: { type: 'string' },
+        descricao_erro: { type: 'string', description: 'O que o Beelie errou' },
+        estagio_conversa_esperado: { type: 'string', enum: ['abertura', 'identificacao', 'engajamento', 'descoberta', 'oportunidade', 'qualificacao', 'encerrado'], description: 'Estágio certo da conversa (mesma lista do botão). Se omitir, mantém o atual.' },
+        temperatura_esperada: { type: 'string', enum: ['frio', 'morno', 'quente'], description: 'Temperatura certa (mesma lista do botão). Se omitir, mantém a atual.' },
+        classificacao_esperada: { type: 'string', enum: STAGES, description: 'Etapa do CRM que seria a certa (vai no motivo da correção)' },
+        proximo_passo_esperado: { type: 'string' },
+        tarefa_id: { type: 'string', description: 'Tarefa criada por causa do erro, se houver' },
+      },
+      required: ['lead_id', 'descricao_erro'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 // ---------- normalização ----------
