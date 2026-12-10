@@ -84,6 +84,21 @@ const COMMERCIAL = W(
   ].join('|'),
 );
 
+/**
+ * Textos prontos que o WhatsApp coloca quando a pessoa clica num anúncio "Enviar mensagem" (Meta Ads)
+ * ou num botão de conversa: é contato comercial mesmo sendo vago ("sobre isso" = o anúncio).
+ */
+const AD_GREETINGS = [
+  /^ol[aá]!?,? posso (?:ter|obter|saber) mais informa[cç][oõ]es(?: sobre (?:isso|isto|este an[uú]ncio|esse an[uú]ncio))?[?.!]*$/i,
+  /^ol[aá]!?,? (?:tenho interesse|quero saber mais|gostaria de saber mais|quero mais informa[cç][oõ]es)[^?]{0,60}[?.!]*$/i,
+  /^tenho interesse e queria mais informa[cç][oõ]es,? por favor[.!]*$/i,
+  /^hello!? can i get more info(?:rmation)? on this\??$/i,
+];
+export function isAdGreeting(text: string): boolean {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return AD_GREETINGS.some((r) => r.test(t));
+}
+
 export function looksCommercial(text: string): boolean {
   return COMMERCIAL.test(text.replace(/^\[Áudio transcrito\]\s*/i, ''));
 }
@@ -201,7 +216,9 @@ export async function handleUnknown(db: Db, ownerId: string, from: string, text:
   const origin = topic ? SITE_ORIGIN : INBOUND_ORIGIN;
   const s: Screening = topic
     ? { commercial: true, reason: `veio pelo site do Oxyhub e ${SITE_TOPIC_LABEL[topic]}`, companyName: null, contactName: null, city: null }
-    : await screen(db, ownerId, text);
+    : isAdGreeting(text)
+      ? { commercial: true, reason: 'mensagem padrão de clique em anúncio para o WhatsApp', companyName: null, contactName: null, city: null }
+      : await screen(db, ownerId, text);
   if (!s.commercial) return { leadId: null, reason: s.reason };
 
   const since = new Date(Date.now() - 864e5).toISOString();
