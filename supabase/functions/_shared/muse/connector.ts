@@ -12,9 +12,11 @@ export const SERVER_INFO = { name: 'oxysdr', title: 'OxySDR (Oxycom)', version: 
 export const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 export const INSTRUCTIONS =
-  'Conector do OxySDR, o CRM de prospecção da Oxycom. Use cadastrar_prospects para enviar empresas encontradas ' +
-  '(o OxySDR evita duplicidade por @instagram, site, telefone e nome). Use consultar_leads, fila_engajamento_hoje e ' +
-  'resultados_semana para acompanhar. O conector não envia mensagens nem apaga nada: o contato é feito pela equipe no OxySDR.';
+  'Conector do OxySDR, o CRM de prospecção da Oxycom. O Muse cuida só do Instagram e do LinkedIn: encontra prospects ' +
+  '(cadastrar_prospects), faz o engajamento do dia (fila_engajamento_hoje → registrar_engajamento), usando as contas de ' +
+  'contas_sociais dentro dos limites diários, e informa o que acontecer nesses canais (registrar_resposta para mensagens ' +
+  'recebidas, registrar_evento_social para conexões aceitas e similares). O OxySDR continua o restante sozinho: classifica, ' +
+  'cria tarefas, move etapas e segue as cadências. O conector não acessa WhatsApp, e-mail, telefones nem conversas, e não apaga nada.';
 
 const STAGES = ['novo', 'qualificado', 'em_cadencia', 'contato_preparado', 'contatado', 'respondeu', 'interessado', 'reuniao', 'proposta', 'cliente', 'nao_interessado', 'sem_resposta', 'descartado'];
 
@@ -38,6 +40,7 @@ export const TOOLS = [
             properties: {
               nome: { type: 'string', description: 'Nome da empresa' },
               instagram: { type: 'string', description: '@perfil ou link do Instagram' },
+              linkedin: { type: 'string', description: 'Link da página da empresa ou do decisor no LinkedIn' },
               site: { type: 'string' },
               telefone: { type: 'string', description: 'Telefone ou WhatsApp público da empresa' },
               cidade: { type: 'string' },
@@ -57,7 +60,7 @@ export const TOOLS = [
   {
     name: 'consultar_leads',
     title: 'Consultar leads',
-    description: 'Lista leads do OxySDR com etapa, pontuação e última atividade. Não devolve telefones nem conversas.',
+    description: 'Lista leads do OxySDR com etapa, Instagram e LinkedIn. Não devolve telefones, e-mails nem conversas.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -72,16 +75,90 @@ export const TOOLS = [
   {
     name: 'fila_engajamento_hoje',
     title: 'Fila de engajamento de hoje',
-    description: 'Comentários e convites sugeridos para hoje no Instagram e LinkedIn (a equipe envia manualmente).',
+    description: 'Comentários, convites e mensagens sugeridos para hoje no Instagram e no LinkedIn, com id, perfil, post e texto sugerido (Sugestão de IA, pode ajustar). Depois de agir, informe com registrar_engajamento.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'resultados_semana',
     title: 'Resultados da semana',
-    description: 'Resumo dos últimos 7 dias: prospects do Muse, leads por etapa, respostas, reuniões e engajamento feito.',
+    description: 'Resumo dos últimos 7 dias no Instagram e no LinkedIn: prospects do Muse, engajamento feito, respostas e reuniões.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'contas_sociais',
+    title: 'Contas sociais e limites',
+    description: 'Contas de Instagram e LinkedIn da equipe que o Muse pode usar, com o limite diário de comentários, convites e mensagens e quanto já foi usado hoje. Nunca passe do limite.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'registrar_engajamento',
+    title: 'Registrar o engajamento feito',
+    description: 'Informa o que foi feito com os itens da fila de hoje: feita (com o texto realmente usado e a conta) ou descartada (com o motivo).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        itens: {
+          type: 'array',
+          maxItems: 80,
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'id do item de fila_engajamento_hoje' },
+              status: { type: 'string', enum: ['feita', 'descartada'] },
+              texto_usado: { type: 'string', description: 'Texto realmente publicado/enviado (se feita)' },
+              conta_id: { type: 'string', description: 'id da conta de contas_sociais usada' },
+              motivo: { type: 'string', description: 'Por que foi descartada' },
+            },
+            required: ['id', 'status'],
+          },
+        },
+      },
+      required: ['itens'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'registrar_resposta',
+    title: 'Registrar mensagem recebida no Instagram/LinkedIn',
+    description: 'Quando um prospect responder no Instagram ou no LinkedIn, envie o texto exato. O OxySDR classifica, cria a tarefa, ajusta a etapa e pausa/segue a cadência como faz com WhatsApp e e-mail.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        canal: { type: 'string', enum: ['instagram', 'linkedin'] },
+        lead_id: { type: 'string', description: 'Se souber (de consultar_leads ou da fila)' },
+        empresa: { type: 'string', description: 'Nome da empresa, se não tiver o lead_id' },
+        instagram: { type: 'string' },
+        linkedin: { type: 'string' },
+        autor: { type: 'string', description: 'Quem escreveu (nome ou @perfil)' },
+        texto: { type: 'string', description: 'Mensagem exata recebida' },
+        recebida_em: { type: 'string', description: 'Data e hora ISO, se souber' },
+        id_externo: { type: 'string', description: 'Identificador da mensagem (evita registrar duas vezes)' },
+      },
+      required: ['canal', 'texto'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'registrar_evento_social',
+    title: 'Registrar evento no Instagram/LinkedIn',
+    description: 'Fatos sem mensagem: convite de conexão aceito, seguiu de volta, curtiu ou comentou um post nosso, visitou o perfil.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        canal: { type: 'string', enum: ['instagram', 'linkedin'] },
+        tipo: { type: 'string', enum: ['conexao_aceita', 'seguiu_de_volta', 'interagiu_post', 'visitou_perfil'] },
+        lead_id: { type: 'string' },
+        empresa: { type: 'string' },
+        instagram: { type: 'string' },
+        linkedin: { type: 'string' },
+        detalhe: { type: 'string' },
+      },
+      required: ['canal', 'tipo'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
 ];
 
@@ -114,6 +191,13 @@ export function siteDomain(s?: string | null): string {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v) ? v : '';
 }
 
+/** "linkedin.com/company/x/" → "https://www.linkedin.com/company/x" (só links do LinkedIn). */
+export function liUrl(s?: string | null): string {
+  const v = (s ?? '').trim();
+  const m = v.match(/^(?:https?:\/\/)?(?:[a-z]{2,3}\.)?(?:www\.)?linkedin\.com\/(in|company|school|showcase)\/([^/?#\s]+)/i);
+  return m ? `https://www.linkedin.com/${m[1].toLowerCase()}/${m[2]}` : '';
+}
+
 /** DDD + 8 últimos dígitos (mesma chave usada no Meta Leads). */
 export function phoneKey(s?: string | null): string {
   let d = (s ?? '').replace(/\D/g, '');
@@ -130,6 +214,7 @@ export interface Prospect {
   cidade?: string;
   uf?: string;
   segmento?: string;
+  linkedin?: string;
   contato?: string;
   motivo?: string;
 }
@@ -154,6 +239,7 @@ export function cleanProspects(input: unknown): { ok: Prospect[]; rejected: { in
       cidade: str(r.cidade ?? r.city, 80) || undefined,
       uf: /^[A-Z]{2}$/.test(uf) ? uf : undefined,
       segmento: str(r.segmento ?? r.segment, 80) || undefined,
+      linkedin: liUrl(str(r.linkedin, 300)) || undefined,
       contato: str(r.contato, 80) || undefined,
       motivo: str(r.motivo ?? r.observacao, 600) || undefined,
     });

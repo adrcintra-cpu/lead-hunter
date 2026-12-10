@@ -96,6 +96,10 @@ export async function upsertReplyTask(db: Db, ownerId: string, leadId: string, t
   await db.from('tasks').update({ title, description: t.description ?? null, due_at: t.dueAt ?? null }).eq('id', current.id);
 }
 
+/** Canais de entrada: além de WhatsApp e e-mail, respostas no Instagram e no LinkedIn trazidas pelo Muse. */
+export type InboundChannel = SendChannel | 'linkedin' | 'instagram';
+const CHANNEL_LABEL: Record<InboundChannel, string> = { whatsapp: 'WhatsApp', email: 'e-mail', linkedin: 'LinkedIn', instagram: 'Instagram' };
+
 async function setStage(db: Db, leadId: string, stage: string) {
   // O trigger log_stage_change grava a atividade.
   await db.from('leads').update({ stage }).eq('id', leadId);
@@ -1051,7 +1055,7 @@ export interface ReplySuggestionDraft {
   note: string;
 }
 
-async function suggestReplyDraft(db: Db, ownerId: string, lead: Row, company: Row, channel: SendChannel, category: string, campaignId?: string | null): Promise<ReplySuggestionDraft | null> {
+async function suggestReplyDraft(db: Db, ownerId: string, lead: Row, company: Row, channel: InboundChannel, category: string, campaignId?: string | null): Promise<ReplySuggestionDraft | null> {
   if (!hasClaude() || NO_SUGGESTION.has(category)) return null;
   const [conv, { data: p }] = await Promise.all([loadConversation(db, lead.id, 12), db.from('profiles').select('full_name, company_name, offer').eq('id', ownerId).maybeSingle()]);
   // Persona e base de conhecimento do usuário; sem tabela ou sem linha, usa o padrão.
@@ -1105,7 +1109,7 @@ async function suggestReplyDraft(db: Db, ownerId: string, lead: Row, company: Ro
       model: modelFor('suggestReply'),
       prompt_version: PROMPT_VERSION,
       campaign_id: campaignId ?? null,
-      recipient: channel === 'email' ? lead.email : toE164Digits(company.whatsapp ?? ''),
+      recipient: channel === 'email' ? lead.email : channel === 'whatsapp' ? toE164Digits(company.whatsapp ?? '') : null,
       template: `IA — resposta sugerida (${run.output.intent})`,
       context: [],
       status: 'draft',
@@ -1125,7 +1129,7 @@ async function teamCorrections(db: Db, ownerId: string): Promise<string | undefi
 }
 
 /** Mesmo comportamento de AutomationService.receiveReply no app. */
-export async function handleInbound(db: Db, i: { ownerId: string; leadId: string; channel: SendChannel; from: string; body: string; externalId?: string; receivedAt?: string; /** WhatsApp conectado: a tarefa só é criada depois de saber se o Beelie responde sozinho. */ deferTask?: boolean }) {
+export async function handleInbound(db: Db, i: { ownerId: string; leadId: string; channel: InboundChannel; from: string; body: string; externalId?: string; receivedAt?: string; /** WhatsApp conectado: a tarefa só é criada depois de saber se o Beelie responde sozinho. */ deferTask?: boolean }) {
   const text = i.body.trim();
   if (!text) return null;
   if (i.externalId) {
@@ -1208,7 +1212,7 @@ export async function handleInbound(db: Db, i: { ownerId: string; leadId: string
   }
   await db.from('leads').update({ last_contact_at: at, ...next }).eq('id', lead.id);
   const inboundId = (inbound as Row).id;
-  await log(db, i.ownerId, lead.id, 'reply_received', `Resposta recebida (${i.channel === 'whatsapp' ? 'WhatsApp' : 'e-mail'})`, { inboundId });
+  await log(db, i.ownerId, lead.id, 'reply_received', `Resposta recebida (${CHANNEL_LABEL[i.channel]})`, { inboundId });
   await log(db, i.ownerId, lead.id, 'reply_classified', `IA classificou como “${REPLY_CATEGORY_LABEL[cls.category]}”`, {
     inboundId,
     category: cls.category,

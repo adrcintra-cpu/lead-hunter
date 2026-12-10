@@ -9,6 +9,7 @@ import { CityListInput } from '@/features/search/CityInput';
 import { WhatsAppConnectionCard } from './WhatsAppConnectionCard';
 import { AssistantCard } from './AssistantCard';
 import { MuseConnectorCard } from './MuseConnectorCard';
+import { SocialAccountsCard } from './SocialAccountsCard';
 import { ROLE_LABEL, TeamCard } from './TeamCard';
 import { useWhatsAppConnection } from '@/services/whatsapp/useWhatsAppConnection';
 import { whatsappQrAvailable } from '@/lib/whatsappClient';
@@ -117,6 +118,7 @@ export function SettingsPage() {
       <AssistantCard />
 
       {dataMode === 'supabase' && <MuseConnectorCard />}
+      {dataMode === 'supabase' && <SocialAccountsCard />}
 
       <SendingSettings />
 

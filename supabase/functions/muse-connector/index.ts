@@ -8,8 +8,9 @@
 // não devolve telefones nem conversas. Deploy com --no-verify-jwt: cada rota confere a própria credencial.
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { handleInbound } from '../_shared/automation/engine.ts';
 import {
-  cleanProspects, INSTRUCTIONS, looksLikeKey, MUSE_ORIGIN, MUSE_TAG, museDedupeKey, newKey, phoneKey, PROTOCOLS,
+  cleanProspects, igHandle, INSTRUCTIONS, liUrl, looksLikeKey, MUSE_ORIGIN, MUSE_TAG, museDedupeKey, newKey, phoneKey, PROTOCOLS,
   rpcError, rpcResult, sameCompany, SERVER_INFO, sha256Hex, toolText, TOOLS, type Prospect, type Row,
 } from '../_shared/muse/connector.ts';
 
@@ -129,6 +130,10 @@ async function callTool(ctx: Ctx, name: string, args: Row): Promise<ToolOut | nu
   if (name === 'consultar_leads') return consultar(ctx, args);
   if (name === 'fila_engajamento_hoje') return fila(ctx);
   if (name === 'resultados_semana') return resultados(ctx);
+  if (name === 'contas_sociais') return contas(ctx);
+  if (name === 'registrar_engajamento') return registrarEngajamento(ctx, args);
+  if (name === 'registrar_resposta') return registrarResposta(ctx, args);
+  if (name === 'registrar_evento_social') return registrarEvento(ctx, args);
   return null;
 }
 
@@ -149,7 +154,7 @@ async function findCompany(db: Db, ownerId: string, p: Prospect): Promise<{ comp
   if (!ors.length) return null;
   const { data } = await db
     .from('companies')
-    .select('id, legal_name, trade_name, city, state, segment, instagram, website, phone, whatsapp, field_provenance')
+    .select('id, legal_name, trade_name, city, state, segment, instagram, linkedin, website, phone, whatsapp, field_provenance')
     .eq('owner_id', ownerId)
     .or(ors.join(','))
     .limit(80);
@@ -162,7 +167,7 @@ async function findCompany(db: Db, ownerId: string, p: Prospect): Promise<{ comp
   if (word) {
     const { data: more } = await db
       .from('companies')
-      .select('id, legal_name, trade_name, city, state, segment, instagram, website, phone, whatsapp, field_provenance')
+      .select('id, legal_name, trade_name, city, state, segment, instagram, linkedin, website, phone, whatsapp, field_provenance')
       .eq('owner_id', ownerId)
       .or(`legal_name.ilike.${q_(`%${like(word)}%`)},trade_name.ilike.${q_(`%${like(word)}%`)}`)
       .limit(80);
@@ -196,6 +201,7 @@ async function fillEmpty(db: Db, ownerId: string, c: Row, lead: Row, p: Prospect
   put('state', p.uf, 'UF', 'state');
   put('website', p.site && `https://${p.site}`, 'site', 'website');
   put('instagram', p.instagram && `@${p.instagram}`, 'Instagram', 'instagram');
+  put('linkedin', p.linkedin, 'LinkedIn', 'linkedin');
   if (p.telefone && blank(c.phone) && blank(c.whatsapp)) put('phone', p.telefone, 'telefone', 'phone');
   if (Object.keys(patch).length) {
     patch.field_provenance = prov;
@@ -236,6 +242,7 @@ async function cadastrar(ctx: Ctx, args: Row): Promise<ToolOut> {
           city: p.cidade || 'A identificar',
           state: p.uf || '',
           ...(p.site ? { website: `https://${p.site}` } : {}),
+          ...(p.linkedin ? { linkedin: p.linkedin } : {}),
           ...(p.instagram ? { instagram: `@${p.instagram}` } : {}),
           ...(p.telefone ? { phone: p.telefone } : {}),
           field_provenance: Object.fromEntries(
@@ -302,7 +309,7 @@ async function consultar(ctx: Ctx, args: Row): Promise<ToolOut> {
   const limite = Math.min(50, Math.max(1, Number(args.limite) || 20));
   let q = ctx.db
     .from('leads')
-    .select('id, stage, current_score, score_tier, origin, tags, last_activity_at, created_at, contact_name, companies!inner(legal_name, trade_name, city, state, segment, instagram, website)')
+    .select('id, stage, current_score, score_tier, origin, tags, last_activity_at, created_at, contact_name, companies!inner(legal_name, trade_name, city, state, segment, instagram, linkedin, website)')
     .eq('owner_id', ctx.ownerId)
     .order('last_activity_at', { ascending: false })
     .limit(limite);
@@ -318,15 +325,14 @@ async function consultar(ctx: Ctx, args: Row): Promise<ToolOut> {
     cidade: [l.companies?.city, l.companies?.state].filter(Boolean).join('/'),
     segmento: l.companies?.segment,
     instagram: l.companies?.instagram ?? null,
+    linkedin: l.companies?.linkedin ?? null,
     site: l.companies?.website ?? null,
     etapa: l.stage,
-    pontuacao: l.current_score,
-    temperatura: l.score_tier,
     origem: l.origin,
     ultima_atividade: l.last_activity_at,
   }));
   const text = leads.length
-    ? leads.map((l: Row) => `- ${l.empresa} (${l.cidade || 'cidade?'}): etapa ${l.etapa}, pontuação ${l.pontuacao}`).join('\n')
+    ? leads.map((l: Row) => `- ${l.empresa} (${l.cidade || 'cidade?'}): etapa ${l.etapa}`).join('\n')
     : 'Nenhum lead encontrado com esses filtros.';
   return { data: { total: leads.length, leads }, text, summary: `${leads.length} leads` };
 }
@@ -338,13 +344,16 @@ const todaySP = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_
 async function fila(ctx: Ctx): Promise<ToolOut> {
   const { data, error } = await ctx.db
     .from('engagement_queue')
-    .select('channel, kind, title, profile_url, target_url, suggestion, status')
+    .select('id, channel, kind, lead_id, title, profile_url, target_url, context, suggestion, status')
     .eq('owner_id', ctx.ownerId)
     .eq('for_date', todaySP())
     .order('created_at', { ascending: true })
     .limit(80);
   if (error) throw new Error(error.message);
   const items = (data ?? []).map((r: Row) => ({
+    id: r.id,
+    lead_id: r.lead_id,
+    contexto: r.context,
     canal: r.channel,
     tipo: r.kind,
     quem: r.title,
@@ -382,8 +391,14 @@ async function resultados(ctx: Ctx): Promise<ToolOut> {
   if (error) throw new Error(error.message);
   const porEtapa: Record<string, number> = {};
   for (const s of stages ?? []) porEtapa[s.stage] = (porEtapa[s.stage] ?? 0) + 1;
+  const social: Record<string, number> = {};
+  const { data: feitos } = await db.from('engagement_queue').select('channel, kind, done_via').eq('owner_id', ownerId).eq('status', 'feita').gte('done_at', since).limit(5000);
+  for (const f of feitos ?? []) social[`${f.channel}_${f.kind}`] = (social[`${f.channel}_${f.kind}`] ?? 0) + 1;
+  const respSocial = await count(db.from('inbound_messages').select('id', { count: 'exact', head: true }).eq('owner_id', ownerId).in('channel', ['instagram', 'linkedin']).gte('received_at', since));
   const data = {
     periodo: 'últimos 7 dias',
+    engajamento_social_feito: social,
+    respostas_instagram_linkedin: respSocial,
     prospects_do_muse_na_semana: museNovos,
     prospects_do_muse_no_total: museTotal,
     leads_do_muse_por_etapa: porEtapa,
@@ -394,6 +409,7 @@ async function resultados(ctx: Ctx): Promise<ToolOut> {
   const text =
     `Últimos 7 dias: ${museNovos} prospect(s) do Muse cadastrados (${museTotal} no total). ` +
     `${respostas} lead(s) responderam, ${reunioes} em reunião, ${engFeito} engajamento(s) feitos.\n` +
+    `Respostas no Instagram/LinkedIn: ${respSocial}. Engajamento por canal: ${Object.entries(social).map(([k, v]) => `${k.replace('_', ' ')} ${v}`).join(', ') || 'nenhum'}.\n` +
     `Leads do Muse por etapa: ${Object.entries(porEtapa).map(([k, v]) => `${k} ${v}`).join(', ') || 'nenhum ainda'}.`;
   return { data, text, summary: `${museNovos} novos na semana` };
 }
@@ -440,4 +456,170 @@ async function manage(req: Request): Promise<Response> {
   ]);
   if (error) return json({ error: /relation .* does not exist/i.test(error.message) ? 'Falta aplicar a migração do conector no banco.' : error.message }, 500);
   return json({ keys: keys ?? [], events: events ?? [] });
+}
+
+
+// ---------- Instagram e LinkedIn ----------
+
+async function usoHoje(db: Db, ownerId: string): Promise<Record<string, Record<string, number>>> {
+  const { data } = await db.from('engagement_queue').select('account_id, kind').eq('owner_id', ownerId).eq('status', 'feita').eq('for_date', todaySP());
+  const out: Record<string, Record<string, number>> = {};
+  for (const r of data ?? []) {
+    const k = r.account_id ?? 'sem_conta';
+    out[k] ??= { comentario: 0, convite: 0, mensagem: 0 };
+    out[k][r.kind] = (out[k][r.kind] ?? 0) + 1;
+  }
+  return out;
+}
+
+async function contas(ctx: Ctx): Promise<ToolOut> {
+  const { data, error } = await ctx.db
+    .from('social_accounts')
+    .select('id, channel, label, profile_url, responsible, daily_comments, daily_invites, daily_messages, notes')
+    .eq('owner_id', ctx.ownerId)
+    .eq('active', true)
+    .order('channel');
+  if (error) throw new Error(/does not exist/i.test(error.message) ? 'Contas sociais ainda não configuradas no OxySDR.' : error.message);
+  const uso = await usoHoje(ctx.db, ctx.ownerId);
+  const contasOut = (data ?? []).map((a: Row) => {
+    const u = uso[a.id] ?? { comentario: 0, convite: 0, mensagem: 0 };
+    return {
+      conta_id: a.id,
+      canal: a.channel,
+      nome: a.label,
+      perfil: a.profile_url,
+      responsavel: a.responsible,
+      observacoes: a.notes,
+      restam_hoje: {
+        comentarios: Math.max(0, a.daily_comments - u.comentario),
+        convites: Math.max(0, a.daily_invites - u.convite),
+        mensagens: Math.max(0, a.daily_messages - u.mensagem),
+      },
+    };
+  });
+  const text = contasOut.length
+    ? contasOut.map((c: Row) => `- ${c.nome} (${c.canal}): restam hoje ${c.restam_hoje.comentarios} comentários, ${c.restam_hoje.convites} convites, ${c.restam_hoje.mensagens} mensagens`).join('\n')
+    : 'Nenhuma conta social cadastrada. Peça para cadastrar em OxySDR → Configurações → Contas sociais (Muse).';
+  return { data: { contas: contasOut }, text, summary: `${contasOut.length} contas` };
+}
+
+async function registrarEngajamento(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const itens = (Array.isArray(args.itens) ? args.itens : []).slice(0, 80) as Row[];
+  const { data: accs } = await ctx.db.from('social_accounts').select('id').eq('owner_id', ctx.ownerId);
+  const valid = new Set((accs ?? []).map((a: Row) => a.id));
+  const res: Row[] = [];
+  for (const it of itens) {
+    const id = String(it.id ?? '');
+    const status = it.status === 'feita' ? 'feita' : it.status === 'descartada' ? 'descartada' : '';
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !status) {
+      res.push({ id, ok: false, motivo: 'id ou status inválido' });
+      continue;
+    }
+    const patch: Row = { status, done_at: new Date().toISOString(), done_via: 'muse' };
+    if (status === 'feita' && typeof it.texto_usado === 'string' && it.texto_usado.trim()) patch.final_text = it.texto_usado.trim().slice(0, 3000);
+    if (typeof it.conta_id === 'string' && valid.has(it.conta_id)) patch.account_id = it.conta_id;
+    const { data: row, error } = await ctx.db
+      .from('engagement_queue')
+      .update(patch)
+      .eq('owner_id', ctx.ownerId)
+      .eq('id', id)
+      .eq('status', 'sugerida')
+      .select('id, lead_id, channel, kind, title')
+      .maybeSingle();
+    if (error || !row) {
+      res.push({ id, ok: false, motivo: error?.message ?? 'item não encontrado ou já resolvido' });
+      continue;
+    }
+    if (row.lead_id) {
+      const what = { comentario: 'Comentário', convite: 'Convite de conexão', mensagem: 'Mensagem' }[row.kind as string] ?? 'Ação';
+      const canal = row.channel === 'linkedin' ? 'LinkedIn' : 'Instagram';
+      if (status === 'feita') {
+        await activity(ctx.db, ctx.ownerId, row.lead_id, 'message_sent', `${what} no ${canal} feito pelo Muse`, { canal: row.channel, tipo: row.kind, texto: patch.final_text ?? null });
+        await ctx.db.from('leads').update({ last_contact_at: new Date().toISOString() }).eq('owner_id', ctx.ownerId).eq('id', row.lead_id).in('stage', ['novo', 'qualificado', 'contato_preparado', 'contatado', 'em_cadencia', 'sem_resposta']);
+      } else if (it.motivo) {
+        await activity(ctx.db, ctx.ownerId, row.lead_id, 'note_added', `Muse descartou ${what.toLowerCase()} no ${canal}: ${String(it.motivo).slice(0, 300)}`);
+      }
+    }
+    res.push({ id, ok: true, status });
+  }
+  const ok = res.filter((r) => r.ok).length;
+  return {
+    data: { registrados: ok, falharam: res.length - ok, resultados: res },
+    text: `${ok} registrado(s)` + (res.length - ok ? `, ${res.length - ok} não: ${res.filter((r) => !r.ok).map((r) => `${r.id || '?'} (${r.motivo})`).join('; ')}` : '.'),
+    summary: `${ok} engajamentos registrados`,
+  };
+}
+
+/** Acha o lead pelo id, @instagram, LinkedIn ou nome. Nunca cria lead aqui. */
+async function findLead(ctx: Ctx, args: Row): Promise<Row | null> {
+  const { db, ownerId } = ctx;
+  if (typeof args.lead_id === 'string' && /^[0-9a-f-]{36}$/i.test(args.lead_id)) {
+    const { data } = await db.from('leads').select('id, company_id, stage').eq('owner_id', ownerId).eq('id', args.lead_id).maybeSingle();
+    if (data) return data;
+  }
+  const p: Prospect = {
+    nome: typeof args.empresa === 'string' ? args.empresa.trim().slice(0, 160) : '',
+    instagram: igHandle(typeof args.instagram === 'string' ? args.instagram : '') || undefined,
+  };
+  const li = liUrl(typeof args.linkedin === 'string' ? args.linkedin : '');
+  if (li) {
+    const slug = li.split('/').pop()!;
+    const { data } = await db.from('companies').select('id').eq('owner_id', ownerId).ilike('linkedin', `%${like(slug)}%`).limit(1);
+    if (data?.[0]) {
+      const { data: l } = await db.from('leads').select('id, company_id, stage').eq('owner_id', ownerId).eq('company_id', data[0].id).maybeSingle();
+      if (l) return l;
+    }
+  }
+  if (!p.nome && !p.instagram) return null;
+  if (!p.nome) p.nome = p.instagram!;
+  const hit = await findCompany(db, ownerId, p);
+  if (!hit) return null;
+  const { data: l } = await db.from('leads').select('id, company_id, stage').eq('owner_id', ownerId).eq('company_id', hit.company.id).maybeSingle();
+  return l ?? null;
+}
+
+async function registrarResposta(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const canal = args.canal === 'linkedin' ? 'linkedin' : args.canal === 'instagram' ? 'instagram' : '';
+  const texto = typeof args.texto === 'string' ? args.texto.trim().slice(0, 4000) : '';
+  if (!canal || !texto) throw new Error('Informe o canal (instagram ou linkedin) e o texto recebido.');
+  const lead = await findLead(ctx, args);
+  if (!lead) throw new Error('Lead não encontrado no OxySDR. Cadastre a empresa com cadastrar_prospects e envie de novo.');
+  const ext = typeof args.id_externo === 'string' && args.id_externo.trim() ? `muse:${args.id_externo.trim().slice(0, 200)}` : undefined;
+  let quando: string | undefined;
+  if (typeof args.recebida_em === 'string' && !Number.isNaN(Date.parse(args.recebida_em))) quando = new Date(args.recebida_em).toISOString();
+  const r = await handleInbound(ctx.db, {
+    ownerId: ctx.ownerId,
+    leadId: lead.id,
+    channel: canal,
+    from: typeof args.autor === 'string' ? args.autor.slice(0, 120) : canal,
+    body: texto,
+    externalId: ext,
+    receivedAt: quando,
+  });
+  const { data: after } = await ctx.db.from('leads').select('stage, next_action').eq('id', lead.id).maybeSingle();
+  return {
+    data: { lead_id: lead.id, etapa: after?.stage ?? lead.stage, proxima_acao: after?.next_action ?? null, registrada: !!r },
+    text: `Resposta registrada no OxySDR. Etapa: ${after?.stage ?? lead.stage}.` + (after?.next_action ? ` Próxima ação: ${after.next_action}` : ''),
+    summary: `resposta ${canal} registrada`,
+  };
+}
+
+async function registrarEvento(ctx: Ctx, args: Row): Promise<ToolOut> {
+  const canal = args.canal === 'linkedin' ? 'LinkedIn' : args.canal === 'instagram' ? 'Instagram' : '';
+  const label: Record<string, string> = {
+    conexao_aceita: 'aceitou o convite de conexão',
+    seguiu_de_volta: 'seguiu de volta',
+    interagiu_post: 'interagiu com um post nosso',
+    visitou_perfil: 'visitou o perfil',
+  };
+  const tipo = String(args.tipo ?? '');
+  if (!canal || !label[tipo]) throw new Error('Informe canal (instagram/linkedin) e tipo válido.');
+  const lead = await findLead(ctx, args);
+  if (!lead) throw new Error('Lead não encontrado no OxySDR.');
+  const det = typeof args.detalhe === 'string' && args.detalhe.trim() ? `: ${args.detalhe.trim().slice(0, 300)}` : '.';
+  await activity(ctx.db, ctx.ownerId, lead.id, 'note_added', `${canal}: ${label[tipo]} (informado pelo Muse)${det}`, { canal: args.canal, tipo });
+  if (tipo === 'conexao_aceita') {
+    await ctx.db.from('leads').update({ next_action: 'Conexão aceita no LinkedIn: enviar a primeira mensagem.', next_action_at: new Date().toISOString() }).eq('owner_id', ctx.ownerId).eq('id', lead.id).in('stage', ['novo', 'qualificado', 'contato_preparado', 'contatado', 'em_cadencia', 'sem_resposta']);
+  }
+  return { data: { lead_id: lead.id, ok: true }, text: `Registrado: ${label[tipo]} (${canal}).`, summary: `${tipo} ${canal}` };
 }
