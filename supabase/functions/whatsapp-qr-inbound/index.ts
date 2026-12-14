@@ -278,6 +278,8 @@ export async function decideAndTask(db: Row, ownerId: string, leadId: string, re
 
   // Robô do outro lado: o BEELIE para e fica só no histórico do lead (sem tarefa: quase nunca vale a pena).
   if (decision === 'robo' || decision === 'encerrada' || decision === 'seguida' || decision === 'navegacao') return null;
+  // Fora do horário: o BEELIE responde ao abrir o horário (rotina de 5 em 5 min). Tarefa só se for ponto de decisão.
+  if (decision === 'horario' && !['orcamento', 'reuniao'].includes(String(result.category)) && !NEEDS_HUMAN.has(String(s?.intent ?? ''))) return null;
   if (!task) return auto;
   // Mensagem de robô (boas-vindas, horário de atendimento): o BEELIE tenta chegar numa pessoa; sem tarefa.
   if (looksAutomated(String(result.body ?? ''))) return auto;
@@ -314,7 +316,7 @@ async function autoDecision(db: Row, ownerId: string, leadId: string, s: { id: s
   const campaign: SendWindow = (p?.send_window as SendWindow) ?? DEFAULT_SEND_WINDOW;
   const window: SendWindow = { startHour: Math.min(campaign.startHour, REPLY_WINDOW.startHour), endHour: Math.max(campaign.endHour, REPLY_WINDOW.endHour), weekdaysOnly: false };
   if (!inWindow(new Date(), window)) {
-    await log(db, ownerId, leadId, 'lead_updated', `Fora do horário de resposta (${window.startHour}h às ${window.endHour}h): o BEELIE não respondeu sozinho. A resposta ficou pronta para você revisar e enviar.`, { kind: 'auto_reply_skipped', reason: 'fora_do_horario' });
+    await log(db, ownerId, leadId, 'lead_updated', `Fora do horário de resposta (${window.startHour}h às ${window.endHour}h): o BEELIE responde sozinho assim que abrir o horário (a resposta já está pronta).`, { kind: 'auto_reply_skipped', reason: 'fora_do_horario', messageId: s.id, deferred: true });
     return 'horario';
   }
   const since = new Date(Date.now() - 864e5).toISOString();

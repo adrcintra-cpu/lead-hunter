@@ -68,9 +68,7 @@ export async function navigate(
     if ((blocked ?? 0) > 0) return { kind: 'skip' };
     if (opts.mode === 'desligado') {
       if (turn.kind !== 'menu') return { kind: 'pass' };
-      const name = await companyName(db, leadId);
-      await upsertReplyTask(db, ownerId, leadId, { title: `Atendimento automático: ${name}`, description: 'A empresa respondeu com um menu de atendimento automático. A navegação do BEELIE está desligada: responda o menu você mesmo ou procure outro canal.', dueAt: now.toISOString() });
-      await log(db, ownerId, leadId, 'lead_updated', 'Menu de atendimento automático detectado. A navegação do BEELIE está desligada: a tarefa ficou com você.', { kind: 'menu_nav', status: 'desligado' });
+      await noHuman(db, ownerId, leadId, 'menu detectado; a navegação do BEELIE está desligada', now);
       return { kind: 'skip' };
     }
   }
@@ -150,16 +148,25 @@ export async function navigate(
   return finish(db, ownerId, leadId, action, state, opts);
 }
 
+/**
+ * Robô falando com robô: não vira tarefa. O lead fica com o próximo passo de buscar uma pessoa
+ * por outro canal, e o histórico registra que no WhatsApp só houve atendimento automático.
+ */
+async function noHuman(db: Row, ownerId: string, leadId: string, why: string, at = new Date()) {
+  await db
+    .from('leads')
+    .update({ next_action: 'Sem pessoa no WhatsApp (só atendimento automático): buscar o responsável por outro canal (telefone, e-mail ou LinkedIn).', next_action_at: new Date(at.getTime() + 2 * 864e5).toISOString() })
+    .eq('id', leadId)
+    .not('stage', 'in', '(nao_interessado,descartado,cliente,reuniao,proposta)');
+  await log(db, ownerId, leadId, 'lead_updated', `Só atendimento automático no WhatsApp (${why}). Sem tarefa: próximo passo é buscar uma pessoa por outro canal.`, { kind: 'menu_nav', status: 'sem_contato_humano' });
+}
+
 async function finish(db: Row, ownerId: string, leadId: string, action: Action, state: NavState, opts: { draftId: string; mode: NavMode }): Promise<NavOutcome> {
   if (action.type === 'pass') return { kind: 'pass' };
   if (action.type === 'wait') return { kind: 'skip' };
   const name = await companyName(db, leadId);
   if (action.type === 'block') {
-    await upsertReplyTask(db, ownerId, leadId, {
-      title: `Atendimento automático: ${name}`,
-      description: `O BEELIE tentou passar pelo menu do WhatsApp e não chegou a uma pessoa (${action.reason}). Próximo passo: tentar por outro canal autorizado — telefone, e-mail ou Instagram — sem insistir no WhatsApp.`,
-      dueAt: new Date(Date.now() + 2 * 864e5).toISOString(),
-    });
+    await noHuman(db, ownerId, leadId, `o BEELIE tentou o menu e não chegou a uma pessoa: ${action.reason}`);
     return { kind: 'skip' };
   }
   const template = action.template === 'menu' ? 'IA — resposta sugerida (menu)' : 'IA — resposta sugerida (abordagem humana)';
@@ -191,9 +198,7 @@ export async function closeSilentNavigations(db: Row, now = new Date()): Promise
     const { data: upd } = await db.from('chatbot_navigations').update({ status: 'SEM_RESPOSTA', path, next_action: 'Tentar contato por outro canal', closed_at: now.toISOString() }).eq('id', r.id).is('closed_at', null).select('id');
     if (!upd?.length) continue;
     n++;
-    const name = await companyName(db, r.lead_id);
-    await log(db, r.owner_id, r.lead_id, 'lead_updated', 'Navegação: o atendimento não respondeu em 24 h. Encerrada como sem resposta.', { kind: 'menu_nav', status: 'SEM_RESPOSTA' });
-    await upsertReplyTask(db, r.owner_id, r.lead_id, { title: `Atendimento automático: ${name}`, description: `O atendimento do WhatsApp parou de responder durante a navegação (${r.status === 'AGUARDANDO_TRANSFERENCIA' ? 'aguardando transferência' : 'no menu'}). Tente por outro canal autorizado.`, dueAt: now.toISOString() });
+    await noHuman(db, r.owner_id, r.lead_id, `o atendimento parou de responder ${r.status === 'AGUARDANDO_TRANSFERENCIA' ? 'aguardando transferência' : 'no menu'} por 24 h`, now);
   }
   return n;
 }

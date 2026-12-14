@@ -8,6 +8,7 @@ import { timingSafeEqual } from '../_shared/channels/metaWhatsapp.ts';
 import { closeSilentNavigations } from '../_shared/automation/menuNavDb.ts';
 import { likeDue } from '../_shared/engagement/likes.ts';
 import { flagUnanswered } from '../_shared/automation/unanswered.ts';
+import { sendDeferredReplies } from '../_shared/automation/deferredReplies.ts';
 import { reviewInterested } from '../_shared/automation/reviewInterested.ts';
 
 Deno.serve(async (req) => {
@@ -23,6 +24,8 @@ Deno.serve(async (req) => {
     // Curtida automática no Instagram (só para quem ligou; 1 por vez, com intervalo e limite diário)
     const likes = await likeDue(db).catch(() => ({ liked: 0, skipped: 0 }));
     // Lead respondeu e ficou sem réplica há mais de 1 hora: tarefa urgente no mesmo dia.
+    // Respostas que chegaram fora do horário: o BEELIE envia sozinho quando o horário abre.
+    const deferred = await sendDeferredReplies(db).catch(() => 0);
     const unanswered = await flagUnanswered(db).catch(() => 0);
     // Revisão única dos leads em "interessado" (10/12/2026), alguns por rodada.
     const reviewed = await reviewInterested(db).catch(() => 0);
@@ -35,7 +38,7 @@ Deno.serve(async (req) => {
         .then((r) => r.json())
         .catch((e) => ({ error: String(e) }));
     }
-    return Response.json({ ...summary, silentNavs, likes, engagement, unanswered, reviewed });
+    return Response.json({ ...summary, silentNavs, likes, engagement, deferred, unanswered, reviewed });
   } catch (err) {
     return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }

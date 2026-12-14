@@ -790,7 +790,7 @@ const qrSecret = () => (Deno.env.get('WHATSAPP_INBOUND_SECRET') ?? '').trim();
 export const qrServiceConfigured = () => !!qrUrl() && !!qrSecret();
 
 /** Entrega a mensagem à fila do serviço de WhatsApp. true = aceita (o envio acontece em seguida, com intervalo). */
-async function queueQrSend(body: { ownerId: string; leadId: string; messageId: string; phone: string; text: string; slot?: string | null }): Promise<boolean> {
+export async function queueQrSend(body: { ownerId: string; leadId: string; messageId: string; phone: string; text: string; slot?: string | null }): Promise<boolean> {
   try {
     const res = await fetch(`${qrUrl()}/internal/campaign-send`, {
       method: 'POST',
